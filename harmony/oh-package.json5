@@ -8,6 +8,25 @@
     // RNOH 运行时（含 ArkTS 侧与 C++ 侧），由 @react-native-oh/react-native-harmony 包提供
     "@rnoh/react-native-openharmony": "file:../node_modules/@react-native-oh/react-native-harmony/react_native_openharmony.har",
 
+    // ---- 以下为手动维护：这些库的鸿蒙移植版未提供 autolinking 配置 ----
+    // 它们必须声明在根清单（而不是 entry/oh-package.json5）里，才能受下方 overrides 的约束：
+    // 这些 .har 内部对运行时的依赖写法各异（file:../react_native_openharmony、^0.72.32 等），
+    // 只有经 overrides 统一指向本工程使用的运行时，ohpm install 才能成功。
+    // 接入代码见 ets/PackageProvider.ets 与 cpp/CMakeLists.txt，三处需同步修改。
+    "@react-native-ohos/react-native-reanimated": "file:../node_modules/@react-native-ohos/react-native-reanimated/harmony/reanimated.har",
+    "@react-native-ohos/react-native-worklets": "file:../node_modules/@react-native-ohos/react-native-worklets/harmony/worklets.har",
+    "@react-native-oh-tpl/flash-list": "file:../node_modules/@react-native-oh-tpl/flash-list/harmony/flash_list.har",
+
+    "@react-native-oh-tpl/react-native-device-info": "file:../node_modules/@react-native-oh-tpl/react-native-device-info/harmony/device_info.har",
+    "@react-native-oh-tpl/react-native-document-picker": "file:../node_modules/@react-native-oh-tpl/react-native-document-picker/harmony/document_picker.har",
+    "@react-native-oh-tpl/react-native-fs": "file:../node_modules/@react-native-oh-tpl/react-native-fs/harmony/fs.har",
+    "@react-native-oh-tpl/react-native-keep-awake": "file:../node_modules/@react-native-oh-tpl/react-native-keep-awake/harmony/keep_awake.har",
+    "@react-native-oh-tpl/react-native-linear-gradient": "file:../node_modules/@react-native-oh-tpl/react-native-linear-gradient/harmony/linear_gradient.har",
+    "@react-native-oh-tpl/react-native-pager-view": "file:../node_modules/@react-native-oh-tpl/react-native-pager-view/harmony/pager_view.har",
+    "@react-native-oh-tpl/react-native-permissions": "file:../node_modules/@react-native-oh-tpl/react-native-permissions/harmony/permissions.har",
+    "@react-native-oh-tpl/react-native-safe-area-context": "file:../node_modules/@react-native-oh-tpl/react-native-safe-area-context/harmony/safe_area.har",
+    "@react-native-oh-tpl/react-native-svg": "file:../node_modules/@react-native-oh-tpl/react-native-svg/harmony/svg.har",
+    // ---- 以下由 RNOH autolinking 管理（react-native link-harmony 在每次构建时生成，请勿手动改动） ----
     "@react-native-oh-tpl/react-native-gesture-handler": "file:../node_modules/@react-native-oh-tpl/react-native-gesture-handler/harmony/gesture_handler.har",
     "@react-native-oh-tpl/react-native-screens": "file:../node_modules/@react-native-oh-tpl/react-native-screens/harmony/screens.har",
     "@react-native-ohos/react-native-keyboard-controller": "file:../node_modules/@react-native-ohos/react-native-keyboard-controller/harmony/keyboard_controller.har"
@@ -16,11 +35,8 @@
     "@ohos/hypium": "1.0.6"
   },
   "overrides": {
+    // 所有库（含嵌套依赖）对运行时的引用统一指向本工程使用的版本
     "@rnoh/react-native-openharmony": "file:../node_modules/@react-native-oh/react-native-harmony/react_native_openharmony.har"
   }
 }
-
-
-
-
 
