@@ -26,8 +26,9 @@ function(manual_link_libraries target)
     # react-native-gesture-handler 的 ArkTS 包类继承自旧基类 RNPackage，无法进入自动链接生成的
     # RNOHPackage[]，故两侧均手动接入（并用 --exclude-npm-packages 把它排除出自动链接）
     add_subdirectory("${OH_MODULES_DIR}/@react-native-oh-tpl/react-native-gesture-handler/src/main/cpp" ./rnoh_gesture_handler)
-    # 该库仍引用 React Native 旧位置的头文件 react/renderer/debug/SystraceSection.h（0.82 已移到
-    # react/cxxreact/）。compat/ 下放了一个转发头文件，仅为该目标补上旧路径；见 compat/react/renderer/debug/SystraceSection.h
+    # 该库仍引用 React Native 旧位置的头文件 react/renderer/debug/SystraceSection.h（0.82 中该文件已移到
+    # ReactCommon/cxxreact/）。compat/ 下放了一个兼容头文件，仅为该目标补上旧路径；
+    # 见 compat/react/renderer/debug/SystraceSection.h
     target_include_directories(rnoh_gesture_handler PRIVATE "${RNOH_APP_DIR}/compat")
     add_subdirectory("${OH_MODULES_DIR}/@react-native-ohos/react-native-reanimated/src/main/cpp" ./rnoh_reanimated)
     add_subdirectory("${OH_MODULES_DIR}/@react-native-ohos/react-native-worklets/src/main/cpp" ./rnoh_worklets)
@@ -35,6 +36,11 @@ function(manual_link_libraries target)
     add_subdirectory("${OH_MODULES_DIR}/@react-native-oh-tpl/react-native-pager-view/src/main/cpp" ./rnoh_pager_view)
     add_subdirectory("${OH_MODULES_DIR}/@react-native-oh-tpl/react-native-permissions/src/main/cpp" ./rnoh_permissions)
     add_subdirectory("${OH_MODULES_DIR}/@react-native-oh-tpl/react-native-safe-area-context/src/main/cpp" ./rnoh_safe_area)
+    # 该库自带的生成代码 generated/.../react_native_safe_area_context/Props.h 中有一处无效标识符
+    # （butter::map，应为 std::unordered_map），导致编译失败。compat/ 下放了该头文件的修正副本，
+    # 须排在库自带的 generated/ 目录之前才会被优先使用，因此用 BEFORE 把 compat/ 放到搜索路径的最前面。
+    # 见 compat/react/renderer/components/react_native_safe_area_context/Props.h
+    target_include_directories(rnoh_safe_area BEFORE PRIVATE "${RNOH_APP_DIR}/compat")
     add_subdirectory("${OH_MODULES_DIR}/@react-native-oh-tpl/react-native-svg/src/main/cpp" ./rnoh_svg)
 
     set(MANUALLY_LINKED_LIBRARIES
