@@ -118,10 +118,15 @@ jobs:
           name: harmony-generated
           path: .
 
+      - name: 解析工具链安装目录
+        # env 中的 ~/ohos-sdk 供 actions/cache 使用（它会自行解析 ~）；shell 里带引号引用变量时 ~ 不会展开，
+        # 故在此换成绝对路径并写回，供后续步骤使用。
+        run: echo "OHOS_TOOLCHAIN_DIR=$HOME/ohos-sdk" >> "$GITHUB_ENV"
+
       - name: 缓存鸿蒙命令行工具
         uses: actions/cache@v4
         with:
-          path: ${{ env.OHOS_TOOLCHAIN_DIR }}
+          path: ~/ohos-sdk
           key: ohos-command-line-tools-${{ env.OHOS_TOOLCHAIN_VERSION }}
 
       - name: 下载鸿蒙命令行工具
