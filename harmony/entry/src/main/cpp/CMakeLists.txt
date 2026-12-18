@@ -26,6 +26,9 @@ function(manual_link_libraries target)
     # react-native-gesture-handler 的 ArkTS 包类继承自旧基类 RNPackage，无法进入自动链接生成的
     # RNOHPackage[]，故两侧均手动接入（并用 --exclude-npm-packages 把它排除出自动链接）
     add_subdirectory("${OH_MODULES_DIR}/@react-native-oh-tpl/react-native-gesture-handler/src/main/cpp" ./rnoh_gesture_handler)
+    # 该库仍引用 React Native 旧位置的头文件 react/renderer/debug/SystraceSection.h（0.82 已移到
+    # react/cxxreact/）。compat/ 下放了一个转发头文件，仅为该目标补上旧路径；见 compat/react/renderer/debug/SystraceSection.h
+    target_include_directories(rnoh_gesture_handler PRIVATE "${RNOH_APP_DIR}/compat")
     add_subdirectory("${OH_MODULES_DIR}/@react-native-ohos/react-native-reanimated/src/main/cpp" ./rnoh_reanimated)
     add_subdirectory("${OH_MODULES_DIR}/@react-native-ohos/react-native-worklets/src/main/cpp" ./rnoh_worklets)
     add_subdirectory("${OH_MODULES_DIR}/@react-native-oh-tpl/react-native-linear-gradient/src/main/cpp" ./rnoh_linear_gradient)
