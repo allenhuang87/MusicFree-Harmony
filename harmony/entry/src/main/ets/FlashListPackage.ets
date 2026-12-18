@@ -9,10 +9,8 @@
  */
 
 import { RNOHPackage } from '@rnoh/react-native-openharmony';
-import type {
-    ComponentBuilderContext,
-    WrappedBuilder,
-} from '@rnoh/react-native-openharmony';
+import type { ComponentBuilderContext } from '@rnoh/react-native-openharmony';
+// WrappedBuilder 是 ArkTS 的全局类型，无需导入
 import { RNCellContainer } from '@react-native-oh-tpl/flash-list';
 import { RNAutoLayoutView } from '@react-native-oh-tpl/flash-list';
 

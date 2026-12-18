@@ -12,7 +12,7 @@
  */
 import { TurboModule } from '@rnoh/react-native-openharmony/ts';
 import type { TurboModuleContext } from '@rnoh/react-native-openharmony/ts';
-import type { NativeAudioEngine } from '../../codegen/generated/turboModules/NativeAudioEngine';
+import type { NativeAudioEngine } from '../codegen/generated/turboModules/NativeAudioEngine';
 
 type Spec = NativeAudioEngine.Spec;
 type AudioItem = NativeAudioEngine.AudioItem;

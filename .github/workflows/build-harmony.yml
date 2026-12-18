@@ -72,7 +72,13 @@ jobs:
       - name: 自动链接三方库
         # 生成 ets/RNOHPackagesFactory.ets、cpp/RNOHPackagesFactory.h、cpp/autolinking.cmake。
         # 这三个文件按设计不入库，由本步骤生成；缺少它们时原生工程无法编译。
-        run: node node_modules/react-native/cli.js link-harmony --harmony-project-path ./harmony --node-modules-path ./node_modules
+        # --exclude-npm-packages：react-native-gesture-handler 的包类继承自旧基类 RNPackage，
+        # 无法进入自动生成的 RNOHPackage[]，改为在原生工程中手动接入（见 PackageProvider.ets）。
+        run: >
+          node node_modules/react-native/cli.js link-harmony
+          --harmony-project-path ./harmony
+          --node-modules-path ./node_modules
+          --exclude-npm-packages @react-native-oh-tpl/react-native-gesture-handler
 
       - name: 生成原生模块胶水代码
         run: npm run harmony:codegen
@@ -81,18 +87,11 @@ jobs:
         # 生成 harmony/entry/src/main/resources/rawfile/hermes_bundle.hbc（应用启动时加载的字节码包）
         run: npm run bundle:harmony
 
-      - name: 上传打包结果
+      - name: 上传 JS 包
         uses: actions/upload-artifact@v4
         with:
-          name: harmony-generated
-          # 保留 harmony/ 下的相对路径，便于 hap 作业原样放回
-          path: |
-            harmony/entry/src/main/resources/rawfile/
-            harmony/entry/src/main/ets/RNOHPackagesFactory.ets
-            harmony/entry/src/main/ets/codegen/
-            harmony/entry/src/main/cpp/RNOHPackagesFactory.h
-            harmony/entry/src/main/cpp/autolinking.cmake
-            harmony/entry/src/main/cpp/generated/
+          name: harmony-js-bundle
+          path: harmony/entry/src/main/resources/rawfile/
           retention-days: 14
 
   hap:
@@ -115,11 +114,20 @@ jobs:
         # 原生依赖以 file: 形式指向 node_modules 下的 .har，因此编译 HAP 也需要 JS 依赖
         run: npm ci --no-audit --no-fund --legacy-peer-deps
 
-      - name: 下载打包结果
-        uses: actions/download-artifact@v4
-        with:
-          name: harmony-generated
-          path: .
+      - name: 自动链接三方库并生成胶水代码
+        # 在本作业内直接生成，使产物位于原生工程期望的位置（不依赖跨作业传递文件）。
+        # 参数与 bundle 作业保持一致。
+        run: |
+          set -euo pipefail
+          node node_modules/react-native/cli.js link-harmony \
+            --harmony-project-path ./harmony \
+            --node-modules-path ./node_modules \
+            --exclude-npm-packages @react-native-oh-tpl/react-native-gesture-handler
+          npm run harmony:codegen
+
+      - name: 生成 JS 包
+        # HAP 内需要包含应用的 JS 字节码包（hermes_bundle.hbc）与资源
+        run: npm run bundle:harmony
 
       - name: 解析工具链安装目录与 runner 镜像
         # OHOS_TOOLCHAIN_DIR：env 中的 ~/ohos-sdk 供 actions/cache 使用（它会自行解析 ~）；

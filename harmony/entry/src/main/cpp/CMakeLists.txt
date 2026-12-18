@@ -18,11 +18,14 @@ add_subdirectory("${RNOH_CPP_DIR}" ./rn)
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/autolinking.cmake")
 
-# 手动链接的三方库：其鸿蒙移植版未提供 autolinking 配置，autolinking.cmake 不会处理它们。
+# 手动链接的三方库：这些库不经过 autolinking.cmake（未提供 autolinking 配置，或已用 --exclude-npm-packages 排除）。
 # 与 autolinking.cmake（构建时自动生成、不入库）不同，本段需手动维护；
-# 新增此类库时，需与 ets/PackageProvider.ets 和 entry/oh-package.json5 同步修改。
+# 新增此类库时，需与 ets/PackageProvider.ets、cpp/PackageProvider.cpp 和上级目录的 oh-package.json5 同步修改。
 # 目标名取自各库 src/main/cpp/CMakeLists.txt 中的 add_library。
 function(manual_link_libraries target)
+    # react-native-gesture-handler 的 ArkTS 包类继承自旧基类 RNPackage，无法进入自动链接生成的
+    # RNOHPackage[]，故两侧均手动接入（并用 --exclude-npm-packages 把它排除出自动链接）
+    add_subdirectory("${OH_MODULES_DIR}/@react-native-oh-tpl/react-native-gesture-handler/src/main/cpp" ./rnoh_gesture_handler)
     add_subdirectory("${OH_MODULES_DIR}/@react-native-ohos/react-native-reanimated/src/main/cpp" ./rnoh_reanimated)
     add_subdirectory("${OH_MODULES_DIR}/@react-native-ohos/react-native-worklets/src/main/cpp" ./rnoh_worklets)
     add_subdirectory("${OH_MODULES_DIR}/@react-native-oh-tpl/flash-list/src/main/cpp" ./rnoh_flash_list)
@@ -33,6 +36,7 @@ function(manual_link_libraries target)
     add_subdirectory("${OH_MODULES_DIR}/@react-native-oh-tpl/react-native-svg/src/main/cpp" ./rnoh_svg)
 
     set(MANUALLY_LINKED_LIBRARIES
+        rnoh_gesture_handler
         rnoh_reanimated
         rnoh_worklets
         rnoh_flash_list

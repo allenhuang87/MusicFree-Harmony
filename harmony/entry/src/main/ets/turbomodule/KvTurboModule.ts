@@ -34,11 +34,12 @@ export class KvTurboModule extends TurboModule {
 
   __onDestroy__() {
     super.__onDestroy__();
-    // 从内存缓存移除实例；数据已落盘，不受影响
-    this.stores.forEach(store => {
+    // 从内存缓存移除实例；数据已落盘，不受影响。
+    // Preferences 实例不暴露自己的名字，按打开时的规则（见 store()）由 store id 还原
+    this.stores.forEach((store, storeId) => {
       if (store) {
         try {
-          preferences.removePreferencesFromCacheSync(this.ctx.uiAbilityContext, store.name);
+          preferences.removePreferencesFromCacheSync(this.ctx.uiAbilityContext, `musicfree.kv.${storeId}`);
         } catch (e) {
           // 忽略：实例可能已被移除
         }
