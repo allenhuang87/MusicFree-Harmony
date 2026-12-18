@@ -66,7 +66,7 @@ MusicFree 的鸿蒙移植版。基于 [React Native for OpenHarmony（RNOH）](h
 
 ## 编译
 
-需要 [DevEco Studio](https://developer.huawei.com/consumer/cn/deveco-studio/)（建议 6.0.2 及以上）和 HarmonyOS SDK API 12 及以上。
+需要 [DevEco Studio](https://developer.huawei.com/consumer/cn/deveco-studio/)（建议 6.0.2 及以上）和 HarmonyOS SDK API 13 及以上（最低兼容版本为 API 13，目标版本为 API 20）。
 
 ```bash
 npm install

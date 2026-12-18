@@ -5,7 +5,8 @@
       {
         "name": "default",
         "signingConfig": "default",
-        "compatibleSdkVersion": "5.0.0(12)",
+        // 最低兼容 API 13：原生依赖中 react-native-document-picker 的鸿蒙移植版要求 API 13（其余均为 12 或未声明）
+        "compatibleSdkVersion": "5.0.1(13)",
         "targetSdkVersion": "6.0.0(20)",
         "runtimeOS": "HarmonyOS",
         "buildOption": {
