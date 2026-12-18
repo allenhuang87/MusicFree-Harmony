@@ -199,6 +199,16 @@ jobs:
           ohpm config set registry https://ohpm.openharmony.cn/ohpm/
           ohpm install --all
 
+      - name: 准备 hvigor 环境
+        # hvigor 启动时会检查用户目录下是否存在 .npmrc，缺失时打印 Configuration Error（00303137）。
+        # 它不会因此中止，但会干扰日志；这里创建一个最小文件。
+        run: |
+          set -euo pipefail
+          if [ ! -f "$HOME/.npmrc" ]; then
+            printf 'registry=https://registry.npmjs.org/\n' > "$HOME/.npmrc"
+          fi
+          cat "$HOME/.npmrc"
+
       - name: 编译 HAP
         working-directory: harmony
         run: |
