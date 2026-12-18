@@ -5,7 +5,7 @@
  * 竖屏底部 sheet：内容区取窗口高比例的固定高度让 FlashList 有界虚拟滚动；横屏右侧全高：内容区 flex 撑满
  * 队列可被逐行删空（删除不关面板），故空态可达：内容区改显 ContentUnavailable
  */
-import { FlashList } from '@shopify/flash-list';
+import { FlashList } from '@/infra/flatListCompat';
 import { memo, useCallback, useMemo } from 'react';
 import { StyleSheet, View, useWindowDimensions } from 'react-native';
 

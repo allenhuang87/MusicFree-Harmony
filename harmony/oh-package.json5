@@ -15,8 +15,6 @@
     // 接入代码见 ets/PackageProvider.ets 与 cpp/CMakeLists.txt，三处需同步修改。
     "@react-native-ohos/react-native-reanimated": "file:../node_modules/@react-native-ohos/react-native-reanimated/harmony/reanimated.har",
     "@react-native-ohos/react-native-worklets": "file:../node_modules/@react-native-ohos/react-native-worklets/harmony/worklets.har",
-    "@react-native-oh-tpl/flash-list": "file:../node_modules/@react-native-oh-tpl/flash-list/harmony/flash_list.har",
-
     "@react-native-oh-tpl/react-native-device-info": "file:../node_modules/@react-native-oh-tpl/react-native-device-info/harmony/device_info.har",
     "@react-native-oh-tpl/react-native-document-picker": "file:../node_modules/@react-native-oh-tpl/react-native-document-picker/harmony/document_picker.har",
     "@react-native-oh-tpl/react-native-fs": "file:../node_modules/@react-native-oh-tpl/react-native-fs/harmony/fs.har",
@@ -43,5 +41,9 @@
     "@react-native-ohos/react-native-worklets": "file:../node_modules/@react-native-ohos/react-native-worklets/harmony/worklets.har"
   }
 }
+
+
+
+
 
 

@@ -14,9 +14,8 @@
 #include "ViewPagerPackage.h"
 #include "PermissionsPackage.h"
 #include "SafeAreaViewPackage.h"
-// 以下两个包类定义在全局命名空间（其头文件内 using namespace rnoh）
+// 以下包类定义在全局命名空间（其头文件内 using namespace rnoh）
 #include "LinearGradientPackage.h"
-#include "FlashListPackage.h"
 
 using namespace rnoh;
 
@@ -32,7 +31,6 @@ std::vector<std::shared_ptr<Package>> PackageProvider::getPackages(
   packages.push_back(std::make_shared<rnoh::PermissionsPackage>(ctx));
   packages.push_back(std::make_shared<rnoh::SafeAreaViewPackage>(ctx));
   packages.push_back(std::make_shared<LinearGradientPackage>(ctx));
-  packages.push_back(std::make_shared<FlashListPackage>(ctx));
   // codegen-harmony 为 src/native/specs 下的 TurboModule 契约生成的包
   packages.push_back(std::make_shared<RNOHGeneratedPackage>(ctx));
   return packages;

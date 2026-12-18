@@ -15,7 +15,6 @@
   "dependencies": {
     "@react-native-community/cli": "^20.2.0",
     "@react-native-community/netinfo": "^12.0.1",
-    "@react-native-oh-tpl/flash-list": "1.6.3-0.2.8",
     "@react-native-oh-tpl/react-native-device-info": "11.1.0-0.0.7",
     "@react-native-oh-tpl/react-native-document-picker": "9.2.0-0.0.2",
     "@react-native-oh-tpl/react-native-fs": "2.20.0-0.1.14",
@@ -35,7 +34,6 @@
     "@react-navigation/drawer": "^7.14.5",
     "@react-navigation/native": "^7.5.2",
     "@react-navigation/native-stack": "^7.21.1",
-    "@shopify/flash-list": "1.6.3",
     "@tanstack/react-query": "^5.108.4",
     "axios": "1.21.1",
     "big-integer": "1.6.52",

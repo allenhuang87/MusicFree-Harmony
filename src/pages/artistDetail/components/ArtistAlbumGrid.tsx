@@ -1,5 +1,5 @@
 import { useNavigation } from '@react-navigation/native';
-import { type FlashListProps } from '@shopify/flash-list';
+import { type FlashListProps } from '@/infra/flatListCompat';
 import { useCallback } from 'react';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 

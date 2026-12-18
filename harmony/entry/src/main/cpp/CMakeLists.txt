@@ -28,7 +28,6 @@ function(manual_link_libraries target)
     add_subdirectory("${OH_MODULES_DIR}/@react-native-oh-tpl/react-native-gesture-handler/src/main/cpp" ./rnoh_gesture_handler)
     add_subdirectory("${OH_MODULES_DIR}/@react-native-ohos/react-native-reanimated/src/main/cpp" ./rnoh_reanimated)
     add_subdirectory("${OH_MODULES_DIR}/@react-native-ohos/react-native-worklets/src/main/cpp" ./rnoh_worklets)
-    add_subdirectory("${OH_MODULES_DIR}/@react-native-oh-tpl/flash-list/src/main/cpp" ./rnoh_flash_list)
     add_subdirectory("${OH_MODULES_DIR}/@react-native-oh-tpl/react-native-linear-gradient/src/main/cpp" ./rnoh_linear_gradient)
     add_subdirectory("${OH_MODULES_DIR}/@react-native-oh-tpl/react-native-pager-view/src/main/cpp" ./rnoh_pager_view)
     add_subdirectory("${OH_MODULES_DIR}/@react-native-oh-tpl/react-native-permissions/src/main/cpp" ./rnoh_permissions)
@@ -39,7 +38,6 @@ function(manual_link_libraries target)
         rnoh_gesture_handler
         rnoh_reanimated
         rnoh_worklets
-        rnoh_flash_list
         rnoh_linear_gradient
         rnoh_pager_view
         rnoh_permissions

@@ -5,7 +5,7 @@ import {
     useRoute,
     type RouteProp,
 } from '@react-navigation/native';
-import { FlashList } from '@shopify/flash-list';
+import { FlashList } from '@/infra/flatListCompat';
 import { useCallback, useState } from 'react';
 import { BackHandler, StyleSheet, View, type ViewStyle } from 'react-native';
 

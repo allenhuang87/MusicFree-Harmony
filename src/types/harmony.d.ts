@@ -78,23 +78,8 @@ declare module '@react-native-oh-tpl/react-native-document-picker' {
     export function isCancel(error: unknown): boolean;
 }
 
-/**
- * FlashList：鸿蒙移植版基于 v1，MusicFree 按 v2 编写
- * - FlashListRef<T>：v2 的列表 ref 类型；v1 里列表类本身就是 ref 的类型
- * - ViewToken<T>：v2 带泛型、item 有类型；v1 的 ViewToken 不带泛型、item 为 any。
- *   这里给 v1 的 ViewToken 补上可选泛型，使 v2 的写法 `ViewToken<T>` 成立
- */
-declare module '@shopify/flash-list' {
-    export type FlashListRef<T> = FlashList<T>;
-
-
-    export interface ViewToken<T = any> {
-        item: T;
-        key: string;
-        index: number | null;
-        isViewable: boolean;
-    }
-}
+// 注：FlashList 已不在鸿蒙版中使用（其移植版与 RNOH 0.82 不兼容），
+// 由 src/infra/flatListCompat.tsx 基于 FlatList 提供等价接口，故此处不再有对它的类型扩展。
 
 // 空导出：使本文件成为模块，上面的 declare module 才是「扩展」而非「覆盖」
 export {};

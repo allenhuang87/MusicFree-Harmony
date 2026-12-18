@@ -1,4 +1,4 @@
-import { type FlashListProps } from '@shopify/flash-list';
+import { type FlashListProps } from '@/infra/flatListCompat';
 import { useCallback, useLayoutEffect, useRef } from 'react';
 import { type StyleProp, type ViewStyle } from 'react-native';
 

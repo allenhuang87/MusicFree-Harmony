@@ -1,4 +1,4 @@
-import { FlashList, type FlashListProps } from '@shopify/flash-list';
+import { FlashList, type FlashListProps } from '@/infra/flatListCompat';
 import { useCallback, useMemo, useState, type ReactElement } from 'react';
 import {
     RefreshControl,

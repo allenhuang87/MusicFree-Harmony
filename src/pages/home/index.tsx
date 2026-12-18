@@ -1,5 +1,5 @@
 import { DrawerActions, useNavigation } from '@react-navigation/native';
-import { FlashList } from '@shopify/flash-list';
+import { FlashList } from '@/infra/flatListCompat';
 import { useCallback, useState } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 

@@ -30,7 +30,6 @@ import { ViewPagerPackage } from '@react-native-oh-tpl/react-native-pager-view';
 import { PermissionsPackage } from '@react-native-oh-tpl/react-native-permissions';
 import { SafeAreaViewPackage } from '@react-native-oh-tpl/react-native-safe-area-context';
 import { SvgPackage } from '@react-native-oh-tpl/react-native-svg';
-import { FlashListPackage } from './FlashListPackage';
 import { MusicFreePackage } from './MusicFreePackage';
 
 export function getRNOHPackages(ctx: RNPackageContext): RNPackage[] {
@@ -49,7 +48,6 @@ export function getRNOHPackages(ctx: RNPackageContext): RNPackage[] {
     new RNDeviceInfoPackage(ctx),
     new DocumentPickerPackage(ctx),
     new PermissionsPackage(ctx),
-    new FlashListPackage(ctx),
     // MusicFree 自研模块（键值存储、定时等）
     new MusicFreePackage(ctx),
   ];

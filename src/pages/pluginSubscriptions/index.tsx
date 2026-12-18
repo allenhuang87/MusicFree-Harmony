@@ -1,4 +1,4 @@
-import { FlashList } from '@shopify/flash-list';
+import { FlashList } from '@/infra/flatListCompat';
 import { StyleSheet } from 'react-native';
 
 import { AppBar } from '@/components/layout/AppBar';

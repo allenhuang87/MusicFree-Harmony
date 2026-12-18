@@ -13,7 +13,7 @@ import {
     type VisibleRange,
 } from './locateRules';
 
-import type { FlashListRef, ViewToken } from '@shopify/flash-list';
+import type { FlashListRef, ViewToken } from '@/infra/flatListCompat';
 
 /**
  * 滚动停止后浮标的停留时长（ms）
