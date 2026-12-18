@@ -9,7 +9,10 @@ import { AppRegistry } from 'react-native';
 import { bootstrap } from '@/app/bootstrap';
 
 import App from './App';
-import { name as appName } from './app.json';
+
+// 注册到原生侧的应用名。上游从 app.json 读取；鸿蒙版不使用 Expo，故直接写在此处。
+// 必须与原生侧创建 RN 实例时的 appKey 一致（见 harmony/entry/src/main/ets/pages/Index.ets）。
+const appName = 'MusicFree';
 
 // 鸿蒙版：不使用 expo-splash-screen（鸿蒙无移植版）。启动画面由鸿蒙工程的
 // startWindowIcon / startWindowBackground 承担（见 harmony/entry/src/main/module.json5），
