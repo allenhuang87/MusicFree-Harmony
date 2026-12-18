@@ -35,8 +35,13 @@
     "@ohos/hypium": "1.0.6"
   },
   "overrides": {
-    // 所有库（含嵌套依赖）对运行时的引用统一指向本工程使用的版本
-    "@rnoh/react-native-openharmony": "file:../node_modules/@react-native-oh/react-native-harmony/react_native_openharmony.har"
+    // 所有库（含嵌套依赖）对运行时的引用统一指向本工程使用的版本。
+    // 各 .har 内部的写法不一（file:../react_native_openharmony、^0.72.32 等），安装后相对路径会失效，
+    // 用 overrides 统一替换为以本文件位置为基准的路径。
+    "@rnoh/react-native-openharmony": "file:../node_modules/@react-native-oh/react-native-harmony/react_native_openharmony.har",
+    // react-native-reanimated 的 .har 内部以 file:../worklets 引用 worklets，同样需要重定向
+    "@react-native-ohos/react-native-worklets": "file:../node_modules/@react-native-ohos/react-native-worklets/harmony/worklets.har"
   }
 }
+
 
