@@ -1,0 +1,44 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "MusicFree 主模块"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "MusicFree"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "MusicFree"
+    },
+    {
+      "name": "perm_internet",
+      "value": "用于搜索、播放与下载在线音乐"
+    },
+    {
+      "name": "perm_network",
+      "value": "用于判断当前网络类型，以控制移动数据下的播放与下载"
+    },
+    {
+      "name": "perm_audio",
+      "value": "用于读取本地音乐、保存下载的歌曲与封面"
+    },
+    {
+      "name": "perm_media",
+      "value": "用于读取本地音乐文件"
+    },
+    {
+      "name": "perm_files",
+      "value": "用于导入与导出歌单、备份等文件"
+    },
+    {
+      "name": "perm_background",
+      "value": "用于在后台持续播放音乐"
+    },
+    {
+      "name": "perm_vibrate",
+      "value": "用于播放切歌时的轻微震动反馈"
+    }
+  ]
+}

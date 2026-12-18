@@ -1,0 +1,215 @@
+name: Build HarmonyOS
+
+# 云端编译鸿蒙 HAP。不依赖本地环境：鸿蒙命令行工具从公开镜像下载，JS 依赖由 npm 安装。
+#
+# 三个作业，由快到慢：
+#   check  —— 类型检查 + 单元测试（不碰鸿蒙工具链，几分钟内给出 JS 层的结论）
+#   bundle —— 自动链接三方库、生成原生模块胶水代码、生成 JS 包
+#   hap    —— 用鸿蒙命令行工具编译 HAP，产物作为 artifact 上传
+#
+# 签名：未配置。产物为未签名的 HAP，安装到真机前需自行签名。
+#
+# 工具链来自 ErBWs/ohos-sdk（华为官方的命令行工具需登录后下载，CI 无法自动获取）。
+# 目录结构与环境变量参照同作者的 ErBWs/setup-ohos：
+#   <安装目录>/command-line-tools/{bin, tool/node/bin, sdk/default/{openharmony,hms}}
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: '22'
+  # 鸿蒙命令行工具的版本（对应 DevEco Studio 的版本号）。升级时同时核对 harmony/build-profile.json5 的 SDK 版本
+  OHOS_TOOLCHAIN_VERSION: '26.0.1.450'
+  OHOS_TOOLCHAIN_DIR: ~/ohos-sdk
+
+jobs:
+  check:
+    name: 类型检查与单元测试
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund --legacy-peer-deps
+
+      - name: 类型检查
+        run: node node_modules/typescript/bin/tsc --noEmit
+
+      - name: 单元测试
+        # --maxWorkers=2 与 jest.config.js 中的设置一致：legacyDownload.batch.test.ts 有一个处理 1.2 万个文件的
+        # 性能用例（自设 30 秒上限，正常约 17 秒），runner 负载较重时可能被拖过上限而误报失败。此处显式写出，
+        # 不依赖配置文件。
+        run: node node_modules/jest/bin/jest.js --ci --silent --maxWorkers=2
+
+  bundle:
+    name: 自动链接、生成胶水代码与 JS 包
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund --legacy-peer-deps
+
+      - name: 自动链接三方库
+        # 生成 ets/RNOHPackagesFactory.ets、cpp/RNOHPackagesFactory.h、cpp/autolinking.cmake。
+        # 这三个文件按设计不入库，由本步骤生成；缺少它们时原生工程无法编译。
+        run: node node_modules/react-native/cli.js link-harmony --harmony-project-path ./harmony --node-modules-path ./node_modules
+
+      - name: 生成原生模块胶水代码
+        run: npm run harmony:codegen
+
+      - name: 生成 JS 包
+        # 生成 harmony/entry/src/main/resources/rawfile/hermes_bundle.hbc（应用启动时加载的字节码包）
+        run: npm run bundle:harmony
+
+      - name: 上传打包结果
+        uses: actions/upload-artifact@v4
+        with:
+          name: harmony-generated
+          # 保留 harmony/ 下的相对路径，便于 hap 作业原样放回
+          path: |
+            harmony/entry/src/main/resources/rawfile/
+            harmony/entry/src/main/ets/RNOHPackagesFactory.ets
+            harmony/entry/src/main/ets/codegen/
+            harmony/entry/src/main/cpp/RNOHPackagesFactory.h
+            harmony/entry/src/main/cpp/autolinking.cmake
+            harmony/entry/src/main/cpp/generated/
+          retention-days: 14
+
+  hap:
+    name: 编译 HAP
+    needs: [check, bundle]
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: 安装依赖
+        # 原生依赖以 file: 形式指向 node_modules 下的 .har，因此编译 HAP 也需要 JS 依赖
+        run: npm ci --no-audit --no-fund --legacy-peer-deps
+
+      - name: 下载打包结果
+        uses: actions/download-artifact@v4
+        with:
+          name: harmony-generated
+          path: .
+
+      - name: 缓存鸿蒙命令行工具
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.OHOS_TOOLCHAIN_DIR }}
+          key: ohos-command-line-tools-${{ env.OHOS_TOOLCHAIN_VERSION }}
+
+      - name: 下载鸿蒙命令行工具
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ -x "$OHOS_TOOLCHAIN_DIR/command-line-tools/bin/hvigorw" ]; then
+            echo "using cached command-line-tools"
+            exit 0
+          fi
+          mkdir -p "$OHOS_TOOLCHAIN_DIR"
+          cd "$OHOS_TOOLCHAIN_DIR"
+          file=ohos-sdk-linux-amd64.tar.gz
+          # 归档分两卷发布，附 sha256 校验文件
+          gh release download "$OHOS_TOOLCHAIN_VERSION" -R ErBWs/ohos-sdk -p "$file.*"
+          cat "$file".aa "$file".ab > "$file"
+          sha256sum -c "$file.sha256"
+          tar -xzf "$file"
+          rm "$file".*
+          test -x "$OHOS_TOOLCHAIN_DIR/command-line-tools/bin/hvigorw"
+
+      - name: 配置环境
+        run: |
+          set -euo pipefail
+          clt="$OHOS_TOOLCHAIN_DIR/command-line-tools"
+          {
+            echo "OHOS_CLT_DIR=$clt"
+            echo "HOS_SDK_HOME=$clt/sdk"
+            echo "DEVECO_SDK_HOME=$clt/sdk"
+            echo "OHOS_NDK_HOME=$clt/sdk/default/openharmony"
+          } >> "$GITHUB_ENV"
+          # 命令行工具自带 Node，优先于 setup-node 安装的版本
+          echo "$clt/tool/node/bin" >> "$GITHUB_PATH"
+          echo "$clt/bin" >> "$GITHUB_PATH"
+
+      - name: 安装系统依赖
+        # Linux 上构建时的纹理压缩需要 libGL
+        run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev
+
+      - name: 确认工具可用
+        run: |
+          set -euo pipefail
+          echo "=== SDK ==="
+          jq -r '.data | "version \(.version), API \(.apiVersion)"' "$HOS_SDK_HOME/default/sdk-pkg.json"
+          echo "=== tools ==="
+          node -v
+          ohpm -v
+          hvigorw -v
+
+      - name: 安装原生依赖
+        working-directory: harmony
+        run: |
+          set -euo pipefail
+          ohpm config set registry https://ohpm.openharmony.cn/ohpm/
+          ohpm install --all
+
+      - name: 编译 HAP
+        working-directory: harmony
+        run: |
+          set -euo pipefail
+          hvigorw clean --no-daemon
+          hvigorw assembleHap --mode module -p product=default -p buildMode=debug --no-daemon
+
+      - name: 收集产物
+        if: success()
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/out"
+          find harmony/entry/build -name '*.hap' -exec cp {} "$RUNNER_TEMP/out/" \;
+          ls -la "$RUNNER_TEMP/out"
+
+      - name: 上传 HAP
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: musicfree-harmony-hap-unsigned
+          path: ${{ runner.temp }}/out/*.hap
+          retention-days: 30
+
+      - name: 编译失败时保留日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: harmony-build-logs
+          path: |
+            harmony/.hvigor/
+            harmony/entry/build/
+            ~/.ohpm/logs/
+          if-no-files-found: ignore
+          retention-days: 7

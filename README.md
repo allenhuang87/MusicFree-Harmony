@@ -1,0 +1,100 @@
+# MusicFree for HarmonyOS
+
+MusicFree 的鸿蒙移植版。基于 [React Native for OpenHarmony（RNOH）](https://gitcode.com/CPF-RN) 运行现有的 React Native 业务代码，原生能力由 `harmony/` 下的 ArkTS / C++ 工程提供。
+
+本工程独立于上游的 MusicFree 仓库，不修改上游代码。上游的说明文档见 [UPSTREAM-readme.md](./UPSTREAM-readme.md)。
+
+## 当前状态
+
+**进行中，尚不能在真机上完整运行。** 截至 2026-12-18：
+
+| 工程 | 状态 |
+|---|---|
+| 工程结构与依赖（RN 0.82.1 + RNOH 0.82.36） | 完成 |
+| JS 层适配（类型检查 0 错误；3596 个单元测试通过） | 完成 |
+| JS 包生成（`hermes_bundle.hbc`） | 完成，已在本地验证 |
+| 三方库的原生接入（15 个鸿蒙移植版） | 完成，未在真机验证 |
+| 原生模块的接口层（12 个 TurboModule 契约的胶水代码） | 完成，由 codegen 生成 |
+| 键值存储（替代 react-native-mmkv）、后台定时 | 已实现，未在真机验证 |
+| `harmony/` 原生工程 | **从未编译过**；已配置 GitHub Actions 云端编译 |
+| 音频引擎、下载引擎、媒体库等 11 个自研原生模块 | **未实现**（仅有接口与存根） |
+
+因此，当前版本即使编译通过，也只能启动到界面，**无法播放音乐**。播放、下载、本地音乐扫描等功能都需要对应的原生模块。
+
+其中音频引擎、系统接口、共享存储这三个模块是应用启动时的强制依赖（JS 侧以 `getEnforcing` 获取，原生侧缺失会导致启动崩溃），目前以存根提供：模块存在，但调用其方法会返回“尚未实现”的错误。
+
+## 版本配套
+
+| 组件 | 版本 |
+|---|---|
+| React Native | 0.82.1 |
+| RNOH 运行时 / CLI | 0.82.36 / 0.82.30 |
+| React | 19.3.0 |
+| Reanimated / Worklets | 4.2.1 / 0.7.1（鸿蒙移植版 4.0.2 / 1.0.1） |
+| Gesture Handler | 2.14.1（上游为 3.5） |
+| FlashList | 1.6.3（上游为 2.x） |
+| Screens | 3.34.0 |
+
+上游 MusicFree 使用 React Native 0.88.1。本工程的版本基线由**鸿蒙三方库移植版的适配进度**决定，而不是由 RNOH 框架本身的最新版本决定：截至 2026-12，Reanimated、Keyboard Controller 等库的鸿蒙移植版最高支持到 RNOH 0.82 版本线，因此选择 0.82 作为基线。
+
+## 与 Android / iOS 版的功能差异
+
+以下能力因鸿蒙缺少对应的库而降级或暂不可用：
+
+| 功能 | 在鸿蒙上的表现 |
+|---|---|
+| 弹窗背景模糊 | 改为半透明遮罩，没有模糊效果 |
+| 图片缓存 | 只有内存缓存，重启后重新加载 |
+| 分享图片 / 文件 | 暂不可用，会提示操作失败 |
+| 保存图片到相册 | 暂不可用 |
+| 自定义主题背景图 | 暂不可用，会提示保存失败 |
+| 深链导入音效包 | 可用，但改为下载完成后检查大小（不再边下边中止） |
+| 歌单拖拽排序 | 可用，改用普通组件渲染，不再是 Skia 自绘 |
+
+## 目录结构
+
+```
+.
+├── src/                 React Native 业务代码（与上游基本一致，含鸿蒙适配）
+│   ├── infra/kv/        键值存储：react-native-mmkv 的替代实现
+│   ├── infra/gestureCompat.ts   Gesture Handler 3 的 Hook 在 2.14 上的实现
+│   ├── native/          与原生模块的桥接
+│   └── types/harmony.d.ts       鸿蒙移植版库的类型补充
+├── harmony/             鸿蒙原生工程（ArkTS / C++），用 DevEco Studio 打开
+└── package.json
+```
+
+## 编译
+
+需要 [DevEco Studio](https://developer.huawei.com/consumer/cn/deveco-studio/)（建议 6.0.2 及以上）和 HarmonyOS SDK API 12 及以上。
+
+```bash
+npm install
+
+# 1. 自动链接三方库，生成原生包注册表（RNOHPackagesFactory 等，这些文件不入库）
+npx react-native link-harmony --harmony-project-path ./harmony --node-modules-path ./node_modules
+
+# 2. 生成原生模块的胶水代码（依据 src/native/specs 下的 TurboModule 契约）
+npm run harmony:codegen
+
+# 3. 生成 JS 包（输出到 harmony/entry/src/main/resources/rawfile/hermes_bundle.hbc）
+npm run bundle:harmony
+
+# 4. 用 DevEco Studio 打开 harmony/ 目录，配置签名后编译
+```
+
+第 1 步不能省略：它生成的三个文件被 `.gitignore` 排除，直接克隆仓库后原生工程无法编译。
+
+也可以在 GitHub 仓库的 Actions 页面查看云端构建的结果，产物为未签名的 HAP。
+
+## 说明
+
+- `react-native-mmkv`、Expo 系列模块、`@shopify/react-native-skia` 在鸿蒙上没有可用的移植版，分别由自写实现、React Native 内置能力或功能降级替代。
+- 部分单元测试在鸿蒙版中标记为不适用（`it.skip`），原因是它们验证的行为依赖鸿蒙不具备的能力（例如二进制响应的流式读取）。每处都有注释说明。
+- Gesture Handler 的鸿蒙移植版是 2.14，上游使用的 3.x 新增 Hook（`usePanGesture` 等）由 `src/infra/gestureCompat.ts` 提供等价实现。
+- 15 个鸿蒙移植版中只有 3 个支持自动链接（Gesture Handler、Screens、Keyboard Controller），其余 12 个在原生工程中手动接入，涉及三处：`harmony/entry/oh-package.json5`（依赖声明）、`harmony/entry/src/main/ets/PackageProvider.ets`（ArkTS 侧）、`harmony/entry/src/main/cpp/CMakeLists.txt` 与 `PackageProvider.cpp`（C++ 侧）。新增此类库时三处需同步修改。
+- 完整测试套件默认以 2 个 worker 运行（`jest.config.js` 中的 `maxWorkers`）。原因是 `legacyDownload.batch.test.ts` 有一个处理 1.2 万个文件的性能用例，自设 30 秒上限，正常情况下约 17 秒；若机器同时有较重负载（例如 worker 过多），它可能被拖过上限而误报失败。单独运行它或在空闲机器上运行则不受影响。
+
+## 许可证
+
+与上游一致，采用 [AGPL-3.0](./LICENSE)。

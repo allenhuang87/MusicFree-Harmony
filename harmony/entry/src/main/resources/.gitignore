@@ -1,0 +1,8 @@
+# Copyright (c) 2025 Huawei Technologies Co., Ltd.
+#
+# This source code is licensed under the MIT license found in the
+# LICENSE file in the root directory of this source tree.
+
+rawfile/assets
+# JS 字节码包与资源由 `npm run bundle:harmony` 生成（CI 每次构建都会重新生成），不入库
+rawfile/hermes_bundle.hbc

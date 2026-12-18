@@ -1,0 +1,61 @@
+cmake_minimum_required(VERSION 3.11)
+project(rnapp)
+
+set(RNOH_APP_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+# <PROJECT_ROOT>/node_modules —— CMakeLists 位于 harmony/entry/src/main/cpp，向上五级即工程根目录
+set(NODE_MODULES "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../node_modules")
+set(RNOH_CPP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../oh_modules/@rnoh/react-native-openharmony/src/main/cpp")
+set(RNOH_GENERATED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/generated")
+set(LOG_VERBOSITY_LEVEL 1)
+set(CMAKE_ASM_FLAGS "-Wno-error=unused-command-line-argument -Qunused-arguments")
+set(CMAKE_CXX_FLAGS "-fstack-protector-strong -Wl,-z,relro,-z,now,-z,noexecstack -s -fPIE -pie")
+set(WITH_HITRACE_SYSTRACE ON)
+set(WITH_HITRACE_REACT_MARKER ON)
+# autolink_libraries / manual_link_libraries 需要：三方库的原生实现都装在 oh_modules 下
+set(OH_MODULES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../oh_modules")
+
+add_subdirectory("${RNOH_CPP_DIR}" ./rn)
+
+include("${CMAKE_CURRENT_SOURCE_DIR}/autolinking.cmake")
+
+# 手动链接的三方库：其鸿蒙移植版未提供 autolinking 配置，autolinking.cmake 不会处理它们。
+# 与 autolinking.cmake（构建时自动生成、不入库）不同，本段需手动维护；
+# 新增此类库时，需与 ets/PackageProvider.ets 和 entry/oh-package.json5 同步修改。
+# 目标名取自各库 src/main/cpp/CMakeLists.txt 中的 add_library。
+function(manual_link_libraries target)
+    add_subdirectory("${OH_MODULES_DIR}/@react-native-ohos/react-native-reanimated/src/main/cpp" ./rnoh_reanimated)
+    add_subdirectory("${OH_MODULES_DIR}/@react-native-ohos/react-native-worklets/src/main/cpp" ./rnoh_worklets)
+    add_subdirectory("${OH_MODULES_DIR}/@react-native-oh-tpl/flash-list/src/main/cpp" ./rnoh_flash_list)
+    add_subdirectory("${OH_MODULES_DIR}/@react-native-oh-tpl/react-native-linear-gradient/src/main/cpp" ./rnoh_linear_gradient)
+    add_subdirectory("${OH_MODULES_DIR}/@react-native-oh-tpl/react-native-pager-view/src/main/cpp" ./rnoh_pager_view)
+    add_subdirectory("${OH_MODULES_DIR}/@react-native-oh-tpl/react-native-permissions/src/main/cpp" ./rnoh_permissions)
+    add_subdirectory("${OH_MODULES_DIR}/@react-native-oh-tpl/react-native-safe-area-context/src/main/cpp" ./rnoh_safe_area)
+    add_subdirectory("${OH_MODULES_DIR}/@react-native-oh-tpl/react-native-svg/src/main/cpp" ./rnoh_svg)
+
+    set(MANUALLY_LINKED_LIBRARIES
+        rnoh_reanimated
+        rnoh_worklets
+        rnoh_flash_list
+        rnoh_linear_gradient
+        rnoh_pager_view
+        rnoh_permissions
+        rnoh_safe_area
+        rnoh_svg
+    )
+
+    foreach(lib ${MANUALLY_LINKED_LIBRARIES})
+        target_link_libraries(${target} PUBLIC ${lib})
+    endforeach()
+endfunction()
+
+# codegen-harmony 为 MusicFree 自研 TurboModule 生成的胶水代码
+file(GLOB GENERATED_CPP_FILES "${CMAKE_CURRENT_SOURCE_DIR}/generated/*.cpp")
+add_library(rnoh_app SHARED
+    ${GENERATED_CPP_FILES}
+    "./PackageProvider.cpp"
+    "${RNOH_CPP_DIR}/RNOHAppNapiBridge.cpp"
+)
+target_link_libraries(rnoh_app PUBLIC rnoh)
+
+autolink_libraries(rnoh_app)
+manual_link_libraries(rnoh_app)

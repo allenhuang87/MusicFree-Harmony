@@ -1,0 +1,10 @@
+# 构建产物
+/node_modules
+/oh_modules
+/.preview
+/build
+/.cxx
+/entry/build
+/entry/.cxx
+/entry/oh_modules
+/local.properties

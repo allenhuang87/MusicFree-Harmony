@@ -1,0 +1,37 @@
+{
+  "extends": "@react-native/typescript-config",
+  "compilerOptions": {
+    "types": ["jest"],
+    "paths": {
+      "@/*": ["./src/*"],
+      // 与 metro.config.js / babel.config.js 的包名映射保持一致
+      // 类型用 @dr.pogodin 维护版的准确声明（已复制到 src/types/fs）；运行时经 metro/babel 映射到鸿蒙移植版。
+      // 经典 react-native-fs 的声明把 stat().mtime 误写为 number，运行时实为 Date
+      "@dr.pogodin/react-native-fs": ["./src/types/fs/index.d.ts"],
+      "react-native-mmkv": ["./src/infra/kv/index"],
+      // 下面三个鸿蒙移植版自带的类型声明不可用（ambient 包裹文件 / 缺失），
+      // 类型解析改走垫片；真实声明在 src/types/harmony.d.ts。仅影响类型检查，不影响运行时
+      "@react-native-oh-tpl/react-native-linear-gradient": [
+        "./src/types/ports/react-native-linear-gradient.d.ts"
+      ],
+      "@react-native-oh-tpl/react-native-keep-awake": [
+        "./src/types/ports/react-native-keep-awake.d.ts"
+      ],
+      "@react-native-oh-tpl/react-native-document-picker": [
+        "./src/types/ports/react-native-document-picker.d.ts"
+      ]
+    },
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitOverride": true,
+    "noUncheckedIndexedAccess": true
+  },
+  "include": ["**/*.ts", "**/*.tsx"],
+  "exclude": [
+    "**/node_modules",
+    "**/Pods",
+    "tmp",
+    // harmony/ 是独立的鸿蒙原生工程，其构建脚本由 DevEco Studio 的工具链做类型检查
+    "harmony/**"
+  ]
+}
