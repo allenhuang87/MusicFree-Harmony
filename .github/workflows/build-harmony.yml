@@ -129,20 +129,35 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [ -x "$OHOS_TOOLCHAIN_DIR/command-line-tools/bin/hvigorw" ]; then
+          clt="$OHOS_TOOLCHAIN_DIR/command-line-tools"
+          if [ -x "$clt/bin/hvigorw" ]; then
             echo "using cached command-line-tools"
             exit 0
           fi
+          echo "=== free disk before download ==="
+          df -h "$HOME" | tail -1
           mkdir -p "$OHOS_TOOLCHAIN_DIR"
           cd "$OHOS_TOOLCHAIN_DIR"
           file=ohos-sdk-linux-amd64.tar.gz
-          # 归档分两卷发布，附 sha256 校验文件
+          # 归档分两卷发布（约 2.9 GB），附 sha256 校验文件
           gh release download "$OHOS_TOOLCHAIN_VERSION" -R ErBWs/ohos-sdk -p "$file.*"
           cat "$file".aa "$file".ab > "$file"
           sha256sum -c "$file.sha256"
           tar -xzf "$file"
           rm "$file".*
-          test -x "$OHOS_TOOLCHAIN_DIR/command-line-tools/bin/hvigorw"
+          echo "=== extracted layout ==="
+          ls -la "$OHOS_TOOLCHAIN_DIR"
+          ls -la "$clt" || true
+          echo "=== bin/ ==="
+          ls -la "$clt/bin" || true
+          # 归档可能未保留可执行位
+          chmod +x "$clt/bin/"* 2>/dev/null || true
+          echo "=== free disk after extraction ==="
+          df -h "$HOME" | tail -1
+          if [ ! -x "$clt/bin/hvigorw" ]; then
+            echo "::error::hvigorw not found or not executable at $clt/bin/hvigorw (see layout above)"
+            exit 1
+          fi
 
       - name: 配置环境
         run: |
