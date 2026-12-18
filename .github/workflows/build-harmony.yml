@@ -98,7 +98,10 @@ jobs:
   hap:
     name: 编译 HAP
     needs: [check, bundle]
-    runs-on: ubuntu-latest
+    # 固定使用 Ubuntu 24.04 而非 ubuntu-latest：鸿蒙工具链的 BiSheng 链接器依赖 libxml2.so.2，
+    # 该文件只存在于 Ubuntu 24.04 及更早版本（24.04 之后 libxml2 改名为 libxml2-16，提供 libxml2.so.16，
+    # 二者 ABI 不同，不能软链接替代）。
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -118,16 +121,21 @@ jobs:
           name: harmony-generated
           path: .
 
-      - name: 解析工具链安装目录
-        # env 中的 ~/ohos-sdk 供 actions/cache 使用（它会自行解析 ~）；shell 里带引号引用变量时 ~ 不会展开，
-        # 故在此换成绝对路径并写回，供后续步骤使用。
-        run: echo "OHOS_TOOLCHAIN_DIR=$HOME/ohos-sdk" >> "$GITHUB_ENV"
+      - name: 解析工具链安装目录与 runner 镜像
+        # OHOS_TOOLCHAIN_DIR：env 中的 ~/ohos-sdk 供 actions/cache 使用（它会自行解析 ~）；
+        #   shell 里带引号引用变量时 ~ 不会展开，故在此换成绝对路径并写回，供后续步骤使用。
+        # ImageOS：runner 镜像版本（如 ubuntu24）。它不在 env 上下文里，需经步骤输出后再用于缓存的 key。
+        id: runner_info
+        run: |
+          echo "OHOS_TOOLCHAIN_DIR=$HOME/ohos-sdk" >> "$GITHUB_ENV"
+          echo "image_os=${ImageOS:?ImageOS is not set on this runner}" >> "$GITHUB_OUTPUT"
 
       - name: 缓存鸿蒙命令行工具
         uses: actions/cache@v4
         with:
           path: ~/ohos-sdk
-          key: ohos-command-line-tools-${{ env.OHOS_TOOLCHAIN_VERSION }}
+          # key 中带上 runner 镜像版本，避免跨镜像复用缓存
+          key: ohos-command-line-tools-${{ env.OHOS_TOOLCHAIN_VERSION }}-${{ runner.os }}-${{ steps.runner_info.outputs.image_os }}
 
       - name: 下载鸿蒙命令行工具
         env:
@@ -198,16 +206,6 @@ jobs:
           set -euo pipefail
           ohpm config set registry https://ohpm.openharmony.cn/ohpm/
           ohpm install --all
-
-      - name: 准备 hvigor 环境
-        # hvigor 启动时会检查用户目录下是否存在 .npmrc，缺失时打印 Configuration Error（00303137）。
-        # 它不会因此中止，但会干扰日志；这里创建一个最小文件。
-        run: |
-          set -euo pipefail
-          if [ ! -f "$HOME/.npmrc" ]; then
-            printf 'registry=https://registry.npmjs.org/\n' > "$HOME/.npmrc"
-          fi
-          cat "$HOME/.npmrc"
 
       - name: 编译 HAP
         working-directory: harmony
