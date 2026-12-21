@@ -104,3 +104,5 @@ oh_modules/
 **/build/**/outputs/
 hvigor/.hvigor/
 /.idea/
+# 本地下载的构建产物（HAP 等）
+/dist/

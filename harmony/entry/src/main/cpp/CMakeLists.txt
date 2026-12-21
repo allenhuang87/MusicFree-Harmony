@@ -49,9 +49,9 @@ function(manual_link_libraries target)
     # 不能用头文件搜索路径来覆盖这些文件：库内部用 #include "..." 引号形式引用自己的头文件时，
     # 引号引用会先在库自己的目录中命中原文件；而且 target_include_directories(... PRIVATE ...) 只对
     # 该库自己的编译目标生效，应用自己的 rnoh_app 目标（经由 PackageProvider.cpp 引入库的头文件）
-    # 仍会用到库里的原文件。因此改为由 CI 在 ohpm install 之后、编译之前，把 compat/oh_modules/ 下的
-    # 修正副本直接复制覆盖到 oh_modules 中对应的路径
-    # （见 .github/workflows/build-harmony.yml 的「应用三方库源码修正」步骤）。
+    # 仍会用到库里的原文件。因此改为在 ohpm install 之后、编译之前，由 scripts/apply-compat.sh
+    # 把 compat/oh_modules/ 下的修正副本直接复制覆盖到 oh_modules 中对应的路径
+    # （CI 与本地编译共用该脚本，见 README「编译」一节）。
 
     set(MANUALLY_LINKED_LIBRARIES
         rnoh_gesture_handler

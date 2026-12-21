@@ -5,8 +5,8 @@
  * （@react-native/codegen GeneratePropsH.js）为这类属性生成的正确写法是 std::unordered_map。
  *
  * 本文件是该头文件的修正副本，仅改动了这一处，其余内容与库中原文件完全一致。
- * 本目录（compat/oh_modules）镜像了 oh_modules 中被修正文件的路径，CI 在 ohpm install 之后、
- * 编译之前把这里的文件复制覆盖到 harmony/oh_modules 下的对应位置（见 .github/workflows/build-harmony.yml）。
+ * 本目录（compat/oh_modules）镜像了 oh_modules 中被修正文件的路径，scripts/apply-compat.sh 在 ohpm install 之后、
+ * 编译之前把这里的文件复制覆盖到 harmony/oh_modules 下的对应位置（CI 与本地编译共用该脚本）。
  * （早先的做法是把 compat/ 加到 rnoh_safe_area 目标的头文件搜索路径最前面，但那只对该目标自身的
  *   编译生效；应用自己的 rnoh_app 目标经由 PackageProvider.cpp 引入这个头文件时仍会用到库里的原文件。）
  *

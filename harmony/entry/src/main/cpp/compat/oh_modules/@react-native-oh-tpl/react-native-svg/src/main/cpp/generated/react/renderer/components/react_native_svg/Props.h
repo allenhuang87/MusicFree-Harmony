@@ -7,7 +7,7 @@
  * 本文件是该头文件的修正副本，仅把 butter::map 换成 std::unordered_map（并补上对应的头文件），
  * 其余内容与库中原文件完全一致。
  * 本目录（compat/oh_modules）镜像了 oh_modules 中被修正文件的路径，CI 在 ohpm install 之后、
- * 编译之前把这里的文件复制覆盖到 harmony/oh_modules 下的对应位置（见 .github/workflows/build-harmony.yml）。
+ * 编译之前由 scripts/apply-compat.sh 把这里的文件复制覆盖到 harmony/oh_modules 下的对应位置。
  *
  * 若移植版修复了其自带的生成代码，本文件即可删除。
  */

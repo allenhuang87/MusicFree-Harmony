@@ -13,10 +13,10 @@ MusicFree 的鸿蒙移植版。基于 [React Native for OpenHarmony（RNOH）](h
 | 工程结构与依赖（RN 0.82.1 + RNOH 0.82.36） | 完成 |
 | JS 层适配（类型检查 0 错误；3596 个单元测试通过） | 完成 |
 | JS 包生成（`hermes_bundle.hbc`） | 完成，已在本地验证 |
-| 三方库的原生接入（15 个鸿蒙移植版） | 完成，未在真机验证 |
+| 三方库的原生接入（15 个鸿蒙移植版） | 完成，已在 CI 编译通过，未在真机验证 |
 | 原生模块的接口层（12 个 TurboModule 契约的胶水代码） | 完成，由 codegen 生成 |
 | 键值存储（替代 react-native-mmkv）、后台定时 | 已实现，未在真机验证 |
-| `harmony/` 原生工程 | **从未编译过**；已配置 GitHub Actions 云端编译 |
+| `harmony/` 原生工程 | **GitHub Actions 云端编译通过**（未签名 HAP）；未在真机安装验证 |
 | 音频引擎、下载引擎、媒体库等 11 个自研原生模块 | **未实现**（仅有接口与存根） |
 
 因此，当前版本即使编译通过，也只能启动到界面，**无法播放音乐**。播放、下载、本地音乐扫描等功能都需要对应的原生模块。
@@ -72,7 +72,8 @@ MusicFree 的鸿蒙移植版。基于 [React Native for OpenHarmony（RNOH）](h
 npm install
 
 # 1. 自动链接三方库，生成原生包注册表（RNOHPackagesFactory 等，这些文件不入库）
-npx react-native link-harmony --harmony-project-path ./harmony --node-modules-path ./node_modules
+#    react-native-gesture-handler 与 react-native-screens 已排除出自动链接、改为手动接入，原因见 harmony/entry/hvigorfile.ts 中的注释
+npm run harmony:link
 
 # 2. 生成原生模块的胶水代码（依据 src/native/specs 下的 TurboModule 契约）
 npm run harmony:codegen
@@ -80,10 +81,16 @@ npm run harmony:codegen
 # 3. 生成 JS 包（输出到 harmony/entry/src/main/resources/rawfile/hermes_bundle.hbc）
 npm run bundle:harmony
 
-# 4. 用 DevEco Studio 打开 harmony/ 目录，配置签名后编译
+# 4. 安装原生依赖后，应用对三方库源码的修正（见下方说明）
+cd harmony && ohpm install --all && cd ..
+npm run harmony:apply-compat
+
+# 5. 用 DevEco Studio 打开 harmony/ 目录，配置签名后编译
 ```
 
 第 1 步不能省略：它生成的三个文件被 `.gitignore` 排除，直接克隆仓库后原生工程无法编译。
+
+**关于第 4 步**：`react-native-svg` 与 `react-native-safe-area-context` 的鸿蒙移植版自带的 C/C++ 源码在当前 RNOH 版本上无法直接编译，`harmony/entry/src/main/cpp/compat/oh_modules/` 下存放了这些文件的修正副本（每个文件的改动原因见其头部注释）。`npm run harmony:apply-compat` 会把它们复制覆盖到 `harmony/oh_modules/` 中对应的路径。每次重新安装原生依赖（`ohpm install`，或用 DevEco Studio 同步依赖）之后都需要重新执行；若三方库升级后路径变化，脚本会直接报错而不是静默跳过。GitHub Actions 的云端编译执行的也是同一个脚本。
 
 也可以在 GitHub 仓库的 Actions 页面查看云端构建的结果，产物为未签名的 HAP。
 

@@ -9,7 +9,7 @@
 // 「use of undeclared identifier 'NativeNodeApi'」编译失败。此处仅补上这一行 include
 // （与库内 SvgArkUINode.cpp 的写法一致），其余内容与库中原文件完全一致。
 // CI 在 ohpm install 之后、编译之前把本文件复制覆盖到 oh_modules 中的对应位置
-// （见 .github/workflows/build-harmony.yml）。若移植版修复了此问题，本文件即可删除。
+// （scripts/apply-compat.sh）。若移植版修复了此问题，本文件即可删除。
 
 #include "RNSVGSvgViewComponentInstance.h"
 #include "RNSVGGroupComponentInstance.h"

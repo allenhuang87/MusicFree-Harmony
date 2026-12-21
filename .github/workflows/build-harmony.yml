@@ -72,15 +72,8 @@ jobs:
       - name: 自动链接三方库
         # 生成 ets/RNOHPackagesFactory.ets、cpp/RNOHPackagesFactory.h、cpp/autolinking.cmake。
         # 这三个文件按设计不入库，由本步骤生成；缺少它们时原生工程无法编译。
-        # --exclude-npm-packages：以下两个库改在原生工程中手动接入（见 PackageProvider.ets / CMakeLists.txt）。
-        #   react-native-gesture-handler：其包类继承自旧基类 RNPackage，无法进入自动生成的 RNOHPackage[]。
-        #   react-native-screens：其 package.json 未声明包类名，自动链接猜测的类名与库中真实类名不符。
-        # 排除列表须与 harmony/entry/hvigorfile.ts 中的 excludeNpmPackages 保持一致。
-        run: >
-          node node_modules/react-native/cli.js link-harmony
-          --harmony-project-path ./harmony
-          --node-modules-path ./node_modules
-          --exclude-npm-packages @react-native-oh-tpl/react-native-gesture-handler @react-native-oh-tpl/react-native-screens
+        # 命令与排除列表见 package.json 的 harmony:link 脚本（与 README 的本地编译步骤共用同一定义）。
+        run: npm run harmony:link
 
       - name: 生成原生模块胶水代码
         run: npm run harmony:codegen
@@ -121,10 +114,7 @@ jobs:
         # 参数与 bundle 作业保持一致。
         run: |
           set -euo pipefail
-          node node_modules/react-native/cli.js link-harmony \
-            --harmony-project-path ./harmony \
-            --node-modules-path ./node_modules \
-            --exclude-npm-packages @react-native-oh-tpl/react-native-gesture-handler @react-native-oh-tpl/react-native-screens
+          npm run harmony:link
           npm run harmony:codegen
 
       - name: 生成 JS 包
@@ -218,27 +208,11 @@ jobs:
           ohpm install --all
 
       - name: 应用三方库源码修正
-        # 部分鸿蒙移植版的三方库自带的 C/C++ 源码在当前 RNOH 版本上无法编译，且无法通过头文件搜索路径覆盖
-        # （库内部用引号形式 #include 引用自己的头文件，会先命中库目录中的原文件）。
-        # entry/src/main/cpp/compat/oh_modules/ 下按 oh_modules 中的相对路径存放了这些文件的修正副本，
-        # 在此复制覆盖到 oh_modules 中的对应位置。每个修正文件的改动原因见其头部注释。
-        working-directory: harmony
-        run: |
-          set -euo pipefail
-          src="entry/src/main/cpp/compat/oh_modules"
-          count=0
-          while IFS= read -r -d '' f; do
-            rel="${f#"$src"/}"
-            dest="oh_modules/$rel"
-            if [ ! -f "$dest" ]; then
-              echo "::error::compat 目标不存在，可能库已升级或路径已变: $dest"
-              exit 1
-            fi
-            cp "$f" "$dest"
-            echo "applied: $rel"
-            count=$((count + 1))
-          done < <(find "$src" -type f -print0)
-          echo "applied $count compat file(s)"
+        # 部分鸿蒙移植版的三方库自带的 C/C++ 源码在当前 RNOH 版本上无法编译，且无法通过头文件搜索路径覆盖。
+        # scripts/apply-compat.sh 把 entry/src/main/cpp/compat/oh_modules/ 下按 oh_modules 相对路径存放的
+        # 修正副本复制覆盖到 oh_modules 中的对应位置；目标文件不存在时会直接报错（防止库升级后修正静默失效）。
+        # 本地编译时也须执行同一脚本（见 README「编译」一节）。
+        run: npm run harmony:apply-compat
 
       - name: 编译 HAP
         working-directory: harmony

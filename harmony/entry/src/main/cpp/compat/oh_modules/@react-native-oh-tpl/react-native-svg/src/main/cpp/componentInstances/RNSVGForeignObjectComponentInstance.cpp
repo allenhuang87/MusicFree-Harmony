@@ -8,7 +8,7 @@
 // 在旧版 RNOH 中它会经由其他头文件被间接引入，RN 0.82 配套的 RNOH 中不再如此，导致
 // 「use of undeclared identifier 'NativeNodeApi'」编译失败。此处仅补上这一行 include，
 // 其余内容与库中原文件完全一致。CI 在 ohpm install 之后、编译之前把本文件复制覆盖到 oh_modules
-// 中的对应位置（见 .github/workflows/build-harmony.yml）。若移植版修复了此问题，本文件即可删除。
+// 中的对应位置（scripts/apply-compat.sh）。若移植版修复了此问题，本文件即可删除。
 
 #include "RNSVGForeignObjectComponentInstance.h"
 #include "RNOH/arkui/NativeNodeApi.h"
