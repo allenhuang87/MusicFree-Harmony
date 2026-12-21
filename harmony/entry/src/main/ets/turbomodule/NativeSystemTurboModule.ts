@@ -15,15 +15,42 @@ import { TurboModule, type TurboModuleContext } from '@rnoh/react-native-openhar
 import type { NativeSystem } from '../codegen/generated/turboModules/NativeSystem';
 import { window } from '@kit.ArkUI';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { connection } from '@kit.NetworkKit';
 
 type Spec = NativeSystem.Spec;
 type StorageVolumeInfo = NativeSystem.StorageVolumeInfo;
+
+/** getNetworkBearerType 的约定返回值（见 src/native/specs/NativeSystem.ts） */
+const NO_NETWORK = -1;
+const UNKNOWN_NETWORK = -2;
 
 export class NativeSystemTurboModule extends TurboModule implements Spec {
   public static readonly NAME = 'NativeSystem';
 
   constructor(ctx: TurboModuleContext) {
     super(ctx);
+  }
+
+  /**
+   * 当前默认网络的承载类型，供「仅 Wi-Fi 下载」等计费策略判断。
+   * @react-native-community/netinfo 在鸿蒙上没有移植版，故把这一判断收在本模块。
+   * 同步读取：取默认网络句柄 → 读其能力里的 bearerTypes。
+   */
+  getNetworkBearerType(): number {
+    try {
+      if (!connection.hasDefaultNetSync()) {
+        return NO_NETWORK;
+      }
+      const netHandle = connection.getDefaultNetSync();
+      const capabilities = connection.getNetCapabilitiesSync(netHandle);
+      const bearerTypes = capabilities.bearerTypes;
+      if (bearerTypes === undefined || bearerTypes === null || bearerTypes.length === 0) {
+        return UNKNOWN_NETWORK;
+      }
+      return bearerTypes[0];
+    } catch (e) {
+      return UNKNOWN_NETWORK;
+    }
   }
 
   /** 退出应用：结束当前 Ability（JS 侧注释说明 iOS 是 no-op；鸿蒙上可以真正退出） */
