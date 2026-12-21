@@ -7,11 +7,18 @@
  * 首选项的键统一加前缀 s: / n: / b: 以区分值的类型——首选项按「默认值类型」读回，
  * 类型不符时返回默认值，无法区分「不存在」与「类型不同」，加前缀后两者可区分。
  * 另有一个固定实例记录已创建过的 store id，供备份时列举。
+ *
+ * 模块名与方法签名由 codegen 依据 src/native/specs/NativeKv.ts 生成（见 codegen/generated/turboModules/MusicFreeKv）。
+ * RNOH 查找 TurboModule 时先由 C++ 侧按 codegen 名单创建对象、再问 ArkTS 工厂；本模块早先没有 spec，
+ * C++ 侧不认识它，JS 取用时直接抛错并导致启动装配失败。故此处显式实现生成的 Spec，签名不一致时编译期即报错。
  */
 import { TurboModule } from '@rnoh/react-native-openharmony/ts';
 import type { TurboModuleContext } from '@rnoh/react-native-openharmony/ts';
+import type { MusicFreeKv } from '../codegen/generated/turboModules/MusicFreeKv';
 import { preferences } from '@kit.ArkData';
 import { BusinessError } from '@kit.BasicServicesKit';
+
+type Spec = MusicFreeKv.Spec;
 
 /** 记录已创建 store id 的固定实例 */
 const REGISTRY_STORE = 'musicfree.kv.registry';
@@ -21,7 +28,7 @@ const PREFIX_STRING = 's:';
 const PREFIX_NUMBER = 'n:';
 const PREFIX_BOOLEAN = 'b:';
 
-export class KvTurboModule extends TurboModule {
+export class KvTurboModule extends TurboModule implements Spec {
   public static readonly NAME = 'MusicFreeKv';
   /** 首选项实例按 store id 缓存；取不到（如沙箱异常）时为 undefined，对应方法返回「不存在」 */
   private stores: Map<string, preferences.Preferences | undefined> = new Map();
