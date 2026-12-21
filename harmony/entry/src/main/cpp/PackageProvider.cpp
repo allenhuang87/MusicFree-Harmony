@@ -17,7 +17,6 @@
 #include "ViewPagerPackage.h"
 #include "PermissionsPackage.h"
 #include "SafeAreaViewPackage.h"
-// 以下包类定义在全局命名空间（其头文件内 using namespace rnoh）
 #include "LinearGradientPackage.h"
 
 using namespace rnoh;
@@ -27,14 +26,14 @@ std::vector<std::shared_ptr<Package>> PackageProvider::getPackages(
   // autolinking 收集的三方库原生包（由 RNOH 的 hvigor 插件生成 RNOHPackagesFactory.h）
   auto packages = createRNOHPackages(ctx);
   // 手动链接的三方库原生包
-  packages.push_back(std::make_shared<rnoh::ReactNativeOhTplReactNativeGestureHandlerPackage>(ctx));
+  packages.push_back(std::make_shared<rnoh::RnohReactNativeHarmonyGestureHandlerPackage>(ctx));
   packages.push_back(std::make_shared<rnoh::RnohReactNativeHarmonyScreensPackage>(ctx));
   packages.push_back(std::make_shared<rnoh::ReanimatedPackage>(ctx));
   packages.push_back(std::make_shared<rnoh::ReanimatedWorkletPackage>(ctx));
   packages.push_back(std::make_shared<rnoh::ViewPagerPackage>(ctx));
   packages.push_back(std::make_shared<rnoh::PermissionsPackage>(ctx));
   packages.push_back(std::make_shared<rnoh::SafeAreaViewPackage>(ctx));
-  packages.push_back(std::make_shared<LinearGradientPackage>(ctx));
+  packages.push_back(std::make_shared<rnoh::LinearGradientPackage>(ctx));
   // codegen-harmony 为 src/native/specs 下的 TurboModule 契约生成的包
   packages.push_back(std::make_shared<RNOHGeneratedPackage>(ctx));
   return packages;

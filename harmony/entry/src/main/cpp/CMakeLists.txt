@@ -41,24 +41,17 @@ function(manual_link_libraries target)
     add_subdirectory("${OH_MODULES_DIR}/@react-native-oh-tpl/react-native-pager-view/src/main/cpp" ./rnoh_pager_view)
     add_subdirectory("${OH_MODULES_DIR}/@react-native-oh-tpl/react-native-permissions/src/main/cpp" ./rnoh_permissions)
     add_subdirectory("${OH_MODULES_DIR}/@react-native-oh-tpl/react-native-safe-area-context/src/main/cpp" ./rnoh_safe_area)
-    # 该库自带的生成代码 generated/.../react_native_safe_area_context/Props.h 中有一处无效标识符
-    # （butter::map，应为 std::unordered_map），导致编译失败。compat/ 下放了该头文件的修正副本，
-    # 须排在库自带的 generated/ 目录之前才会被优先使用，因此用 BEFORE 把 compat/ 放到搜索路径的最前面。
-    # 见 compat/react/renderer/components/react_native_safe_area_context/Props.h
-    target_include_directories(rnoh_safe_area BEFORE PRIVATE "${RNOH_APP_DIR}/compat")
-    # react-native-svg 的鸿蒙移植版（15.0.1-8）是针对旧版 RNOH 写的，其自带源码在 RN 0.82 上有多处编译失败。
-    # 修正副本放在 compat/oh_modules/ 下，按 oh_modules 中的相对路径一一对应，每个文件的改动原因见其头部注释：
-    #   - generated/.../react_native_svg/Props.h          47 处无效标识符 butter::map
-    #   - svgImage/RNSVGImageComponentDescriptor.h        adopt 的签名与 RN 0.82 不符
-    #   - svgImage/RNSVGImageShadowNode.h                 initialStateData 的签名与 RN 0.82 不符
-    #   - componentInstances/RNSVGPathComponentInstance.h 使用了未引入定义的 Float
-    #   - componentInstances/RNSVGSvgViewComponentInstance.cpp、RNSVGForeignObjectComponentInstance.cpp
-    #                                                     使用了未引入定义的 NativeNodeApi
-    # 该库内部用 #include "..." 引号形式引用自己的头文件，引号引用会先在库自己的目录中命中原文件，
-    # 用头文件搜索路径（如上面的 BEFORE）无法覆盖。因此改为由 CI 在 ohpm install 之后、编译之前，
-    # 把 compat/oh_modules/ 下的修正副本直接复制覆盖到 oh_modules 中对应的路径
-    # （见 .github/workflows/build-harmony.yml 的「应用三方库源码修正」步骤）。
     add_subdirectory("${OH_MODULES_DIR}/@react-native-oh-tpl/react-native-svg/src/main/cpp" ./rnoh_svg)
+
+    # 部分鸿蒙移植版的三方库自带的 C/C++ 源码在当前 RNOH 版本上无法编译（react-native-svg 与
+    # react-native-safe-area-context）。修正副本放在 compat/oh_modules/ 下，按 oh_modules 中的相对路径
+    # 一一对应，每个文件的改动原因见其头部注释。
+    # 不能用头文件搜索路径来覆盖这些文件：库内部用 #include "..." 引号形式引用自己的头文件时，
+    # 引号引用会先在库自己的目录中命中原文件；而且 target_include_directories(... PRIVATE ...) 只对
+    # 该库自己的编译目标生效，应用自己的 rnoh_app 目标（经由 PackageProvider.cpp 引入库的头文件）
+    # 仍会用到库里的原文件。因此改为由 CI 在 ohpm install 之后、编译之前，把 compat/oh_modules/ 下的
+    # 修正副本直接复制覆盖到 oh_modules 中对应的路径
+    # （见 .github/workflows/build-harmony.yml 的「应用三方库源码修正」步骤）。
 
     set(MANUALLY_LINKED_LIBRARIES
         rnoh_gesture_handler
