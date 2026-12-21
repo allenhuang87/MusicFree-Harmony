@@ -27,18 +27,27 @@ import type { NativeMediaLibrary } from '../codegen/generated/turboModules/Nativ
 import type { NativeMediaScanner } from '../codegen/generated/turboModules/NativeMediaScanner';
 import type { NativeSessionLyric } from '../codegen/generated/turboModules/NativeSessionLyric';
 
+/** 带 E_UNSUPPORTED 错误码的拒绝：RNOH 会把 Error.code 原样传给 JS（ArkTS 不允许交叉类型断言，故用子类） */
+class UnsupportedError extends Error {
+  readonly code: string;
+
+  constructor(message: string) {
+    super(message);
+    this.code = 'E_UNSUPPORTED';
+  }
+}
+
 /** 存根基类：提供统一的「不支持」错误与事件订阅空实现 */
 abstract class UnsupportedTurboModule extends TurboModule {
-  protected abstract readonly moduleName: string;
+  /** 模块名，用于拼接「不支持」的错误信息 */
+  protected abstract getModuleName(): string;
 
   constructor(ctx: TurboModuleContext) {
     super(ctx);
   }
 
   protected reject<T>(method: string): Promise<T> {
-    const error = new Error(`${this.moduleName}.${method} 在鸿蒙版中尚未实现`) as Error & { code?: string };
-    error.code = 'E_UNSUPPORTED';
-    return Promise.reject(error);
+    return Promise.reject(new UnsupportedError(`${this.getModuleName()}.${method} 在鸿蒙版中尚未实现`));
   }
 
   // —— 事件订阅：RNOH 约定原生模块提供这两个方法；存根不产生任何事件 ——
@@ -48,8 +57,10 @@ abstract class UnsupportedTurboModule extends TurboModule {
 }
 
 export class NativeAppWidgetTurboModule extends UnsupportedTurboModule implements NativeAppWidget.Spec {
-  public static readonly NAME = NativeAppWidget.NAME;
-  protected readonly moduleName = NativeAppWidgetTurboModule.NAME;
+  public static readonly NAME = 'NativeAppWidget';
+  protected getModuleName(): string {
+    return NativeAppWidgetTurboModule.NAME;
+  }
 
   getBackgroundStyle(): Promise<string> {
     return this.reject('getBackgroundStyle');
@@ -73,8 +84,10 @@ export class NativeAppWidgetTurboModule extends UnsupportedTurboModule implement
 }
 
 export class NativeArchiveTurboModule extends UnsupportedTurboModule implements NativeArchive.Spec {
-  public static readonly NAME = NativeArchive.NAME;
-  protected readonly moduleName = NativeArchiveTurboModule.NAME;
+  public static readonly NAME = 'NativeArchive';
+  protected getModuleName(): string {
+    return NativeArchiveTurboModule.NAME;
+  }
 
   list(_zipPath: string, _maxEntries: number): Promise<NativeArchive.ArchiveEntry[]> {
     return this.reject('list');
@@ -94,8 +107,10 @@ export class NativeArchiveTurboModule extends UnsupportedTurboModule implements 
 }
 
 export class NativeAudioTagsTurboModule extends UnsupportedTurboModule implements NativeAudioTags.Spec {
-  public static readonly NAME = NativeAudioTags.NAME;
-  protected readonly moduleName = NativeAudioTagsTurboModule.NAME;
+  public static readonly NAME = 'NativeAudioTags';
+  protected getModuleName(): string {
+    return NativeAudioTagsTurboModule.NAME;
+  }
 
   readTags(_fileLocation: string): Promise<NativeAudioTags.AudioTagSnapshot> {
     return this.reject('readTags');
@@ -115,8 +130,10 @@ export class NativeAudioTagsTurboModule extends UnsupportedTurboModule implement
 }
 
 export class NativeDownloadEngineTurboModule extends UnsupportedTurboModule implements NativeDownloadEngine.Spec {
-  public static readonly NAME = NativeDownloadEngine.NAME;
-  protected readonly moduleName = NativeDownloadEngineTurboModule.NAME;
+  public static readonly NAME = 'NativeDownloadEngine';
+  protected getModuleName(): string {
+    return NativeDownloadEngineTurboModule.NAME;
+  }
 
   setup(_options: NativeDownloadEngine.DownloadSetupOptions): Promise<void> {
     return this.reject('setup');
@@ -152,8 +169,10 @@ export class NativeDownloadEngineTurboModule extends UnsupportedTurboModule impl
 }
 
 export class NativeFloatingLyricTurboModule extends UnsupportedTurboModule implements NativeFloatingLyric.Spec {
-  public static readonly NAME = NativeFloatingLyric.NAME;
-  protected readonly moduleName = NativeFloatingLyricTurboModule.NAME;
+  public static readonly NAME = 'NativeFloatingLyric';
+  protected getModuleName(): string {
+    return NativeFloatingLyricTurboModule.NAME;
+  }
 
   show(_config: NativeFloatingLyric.FloatingLyricConfig): Promise<void> {
     return this.reject('show');
@@ -173,8 +192,10 @@ export class NativeFloatingLyricTurboModule extends UnsupportedTurboModule imple
 }
 
 export class NativeMediaLibraryTurboModule extends UnsupportedTurboModule implements NativeMediaLibrary.Spec {
-  public static readonly NAME = NativeMediaLibrary.NAME;
-  protected readonly moduleName = NativeMediaLibraryTurboModule.NAME;
+  public static readonly NAME = 'NativeMediaLibrary';
+  protected getModuleName(): string {
+    return NativeMediaLibraryTurboModule.NAME;
+  }
 
   setList(_listId: string, _entries: NativeMediaLibrary.MediaLibraryEntry[]): void {}
 
@@ -182,8 +203,10 @@ export class NativeMediaLibraryTurboModule extends UnsupportedTurboModule implem
 }
 
 export class NativeMediaScannerTurboModule extends UnsupportedTurboModule implements NativeMediaScanner.Spec {
-  public static readonly NAME = NativeMediaScanner.NAME;
-  protected readonly moduleName = NativeMediaScannerTurboModule.NAME;
+  public static readonly NAME = 'NativeMediaScanner';
+  protected getModuleName(): string {
+    return NativeMediaScannerTurboModule.NAME;
+  }
 
   startScan(_options: NativeMediaScanner.ScanOptions): void {}
 
@@ -191,8 +214,10 @@ export class NativeMediaScannerTurboModule extends UnsupportedTurboModule implem
 }
 
 export class NativeSessionLyricTurboModule extends UnsupportedTurboModule implements NativeSessionLyric.Spec {
-  public static readonly NAME = NativeSessionLyric.NAME;
-  protected readonly moduleName = NativeSessionLyricTurboModule.NAME;
+  public static readonly NAME = 'NativeSessionLyric';
+  protected getModuleName(): string {
+    return NativeSessionLyricTurboModule.NAME;
+  }
 
   setEnabled(_enabled: boolean): void {}
 
