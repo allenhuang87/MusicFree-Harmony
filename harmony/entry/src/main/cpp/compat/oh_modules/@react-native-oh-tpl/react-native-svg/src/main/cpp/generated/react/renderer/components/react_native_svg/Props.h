@@ -6,10 +6,10 @@
  *
  * 本文件是该头文件的修正副本，仅把 butter::map 换成 std::unordered_map（并补上对应的头文件），
  * 其余内容与库中原文件完全一致。
- * CMakeLists.txt 的 manual_link_libraries 把本目录（cpp/compat）加在 rnoh_svg 目标
- * 头文件搜索路径的最前面，因此这里会优先于库自带的版本被使用。
+ * 本目录（compat/oh_modules）镜像了 oh_modules 中被修正文件的路径，CI 在 ohpm install 之后、
+ * 编译之前把这里的文件复制覆盖到 harmony/oh_modules 下的对应位置（见 .github/workflows/build-harmony.yml）。
  *
- * 若移植版修复了其自带的生成代码，本文件与对应的 CMake 设置即可删除。
+ * 若移植版修复了其自带的生成代码，本文件即可删除。
  */
 
 /**

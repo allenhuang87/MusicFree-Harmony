@@ -215,6 +215,29 @@ jobs:
           ohpm config set registry https://ohpm.openharmony.cn/ohpm/
           ohpm install --all
 
+      - name: 应用三方库源码修正
+        # 部分鸿蒙移植版的三方库自带的 C/C++ 源码在当前 RNOH 版本上无法编译，且无法通过头文件搜索路径覆盖
+        # （库内部用引号形式 #include 引用自己的头文件，会先命中库目录中的原文件）。
+        # entry/src/main/cpp/compat/oh_modules/ 下按 oh_modules 中的相对路径存放了这些文件的修正副本，
+        # 在此复制覆盖到 oh_modules 中的对应位置。每个修正文件的改动原因见其头部注释。
+        working-directory: harmony
+        run: |
+          set -euo pipefail
+          src="entry/src/main/cpp/compat/oh_modules"
+          count=0
+          while IFS= read -r -d '' f; do
+            rel="${f#"$src"/}"
+            dest="oh_modules/$rel"
+            if [ ! -f "$dest" ]; then
+              echo "::error::compat 目标不存在，可能库已升级或路径已变: $dest"
+              exit 1
+            fi
+            cp "$f" "$dest"
+            echo "applied: $rel"
+            count=$((count + 1))
+          done < <(find "$src" -type f -print0)
+          echo "applied $count compat file(s)"
+
       - name: 编译 HAP
         working-directory: harmony
         run: |
