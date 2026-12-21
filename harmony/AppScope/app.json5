@@ -1,6 +1,8 @@
 {
   "app": {
-    "bundleName": "fun.upup.musicfree",
+    // 鸿蒙版的包名。不能与上游 Android 版相同（fun.upup.musicfree）：鸿蒙手机可兼容运行安卓应用，
+    // 两者包名一致会导致安装冲突。注意：改包名后需要重新做自动签名（Profile 与包名绑定）。
+    "bundleName": "com.mymusic.app",
     "vendor": "MusicFree",
     "versionCode": 410001,
     "versionName": "1.0.1",
