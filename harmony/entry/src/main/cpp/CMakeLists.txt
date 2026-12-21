@@ -41,8 +41,12 @@ function(manual_link_libraries target)
     # 须排在库自带的 generated/ 目录之前才会被优先使用，因此用 BEFORE 把 compat/ 放到搜索路径的最前面。
     # 见 compat/react/renderer/components/react_native_safe_area_context/Props.h
     target_include_directories(rnoh_safe_area BEFORE PRIVATE "${RNOH_APP_DIR}/compat")
-    # 同上，react-native-svg 自带的 generated/.../react_native_svg/Props.h 中有 47 处 butter::map，
-    # compat/ 下放了该头文件的修正副本。见 compat/react/renderer/components/react_native_svg/Props.h
+    # react-native-svg 的鸿蒙移植版（15.0.1-8）是针对旧版 RNOH 写的，其自带源码在 RN 0.82 上有三处编译失败。
+    # compat/ 下放了对应文件的修正副本，须排在库自带的目录之前才会被优先使用，
+    # 因此用 BEFORE 把 compat/ 放到搜索路径的最前面。各文件的修正说明见文件头部注释：
+    #   - generated/.../react_native_svg/Props.h          47 处无效标识符 butter::map
+    #   - svgImage/RNSVGImageComponentDescriptor.h        adopt 的签名与 RN 0.82 不符
+    #   - componentInstances/RNSVGPathComponentInstance.h 使用了未引入定义的 Float
     add_subdirectory("${OH_MODULES_DIR}/@react-native-oh-tpl/react-native-svg/src/main/cpp" ./rnoh_svg)
     target_include_directories(rnoh_svg BEFORE PRIVATE "${RNOH_APP_DIR}/compat")
 
