@@ -11,6 +11,7 @@ module.exports = {
                     // 与 metro.config.js 的 PACKAGE_ALIASES 保持一致
                     '@dr.pogodin/react-native-fs$': 'react-native-fs',
                     '^react-native-mmkv$': './src/infra/kv/index',
+                    '@react-native-community/netinfo$': './src/infra/netinfo/index',
                 },
             },
         ],
