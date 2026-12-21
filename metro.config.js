@@ -14,11 +14,14 @@ const {
  *   鸿蒙移植版基于 react-native-fs，故直接映射过去
  * - react-native-mmkv 依赖 Nitro Modules，鸿蒙上无移植版；
  *   映射到自写的替代实现（src/infra/kv），接口与 MMKV 4.x 一致
+ * - @react-native-community/netinfo 只有 iOS / Android 原生实现，鸿蒙无移植版，原生模块缺失会在求值期抛错；
+ *   映射到空实现（src/infra/netinfo）。本工程的网络判断走 src/infra/network，不依赖该库
  *   路径相对本文件所在的工程根目录
  */
 const PACKAGE_ALIASES = {
     '@dr.pogodin/react-native-fs': 'react-native-fs',
     'react-native-mmkv': './src/infra/kv/index',
+    '@react-native-community/netinfo': './src/infra/netinfo/index',
 };
 
 const defaultConfig = getDefaultConfig(__dirname);
