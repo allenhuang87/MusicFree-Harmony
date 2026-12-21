@@ -11,10 +11,11 @@
  */
 
 import { media } from '@kit.MediaKit';
+import { audio } from '@kit.AudioKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 
 /** 由上层关注的事件；全部可选 */
-export interface PlayerCallbacks {
+export export interface PlayerCallbacks {
   /** 自然播完（非 loop 模式下 AVPlayer 进入 completed 状态） */
   onEnded?: () => void;
   /** 缓冲开始 / 结束（出声后数据不足） */
@@ -63,13 +64,13 @@ export class AudioPlayerSlot {
     }
     this.player = await media.createAVPlayer();
     const player = this.player;
-    player.on('bufferingUpdate', (type: media.BufferingInfoType, value: number) => {
+    player.on('bufferingUpdate', (type: media.BufferingInfoType, value: number): void => {
       // CACHED_DURATION：已缓存媒体的时长（毫秒），对应 JS 侧的 buffered（秒）
       if (type === media.BufferingInfoType.CACHED_DURATION) {
         this.bufferedMs = value;
       }
     });
-    player.on('bufferingUpdate', (type: media.BufferingInfoType) => {
+    player.on('bufferingUpdate', (type: media.BufferingInfoType): void => {
       // 出声后的缓冲开始 / 结束，用于上报 buffering 状态
       if (type === media.BufferingInfoType.BUFFERING_START) {
         this.notifyBuffering(true);
@@ -77,17 +78,17 @@ export class AudioPlayerSlot {
         this.notifyBuffering(false);
       }
     });
-    player.on('endOfStream', () => {
+    player.on('endOfStream', (): void => {
       if (this.callbacks.onEnded !== undefined) {
         this.callbacks.onEnded();
       }
     });
-    player.on('audioInterrupt', (event) => {
+    player.on('audioInterrupt', (event: audio.InterruptEvent): void => {
       if (this.callbacks.onInterrupt !== undefined) {
         this.callbacks.onInterrupt(event.hintType, event.forceType);
       }
     });
-    player.on('error', (err: BusinessError) => {
+    player.on('error', (err: BusinessError): void => {
       if (this.callbacks.onError !== undefined) {
         this.callbacks.onError(`AVPlayer 错误 ${err.code}: ${err.message}`);
       }
@@ -153,7 +154,7 @@ export class AudioPlayerSlot {
     const player = this.ensureReady();
     const targetMs = Math.max(0, Math.floor(seconds * 1000));
     return new Promise<void>((resolve, reject) => {
-      const onSeekDone = () => {
+      const onSeekDone = (): void => {
         player.off('seekDone', onSeekDone);
         resolve();
       };
@@ -238,14 +239,14 @@ export class AudioPlayerSlot {
     generation: number,
   ): Promise<void> {
     return new Promise<void>((resolve, reject) => {
-      const cleanup = () => {
+      const cleanup = (): void => {
         player.off('stateChange', onStateChange);
       };
-      const fail = (message: string) => {
+      const fail = (message: string): void => {
         cleanup();
         reject(new Error(message));
       };
-      const onStateChange = (state: media.AVPlayerState) => {
+      const onStateChange = (state: media.AVPlayerState): void => {
         if (this.generation !== generation) {
           fail('操作已被取消');
           return;
@@ -258,7 +259,7 @@ export class AudioPlayerSlot {
         }
       };
       player.on('stateChange', onStateChange);
-      const handleError = (e: BusinessError) =>
+      const handleError = (e: BusinessError): void =>
         fail(`AVPlayer 错误 ${e.code}: ${e.message}`);
       if (action === 'prepare') {
         // prepare() 的 Promise 在进入 prepared 时 resolve；失败时先触发 error 事件、Promise 被 reject

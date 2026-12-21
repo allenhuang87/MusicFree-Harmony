@@ -22,7 +22,7 @@
 
 import { TurboModule, type TurboModuleContext } from '@rnoh/react-native-openharmony/ts';
 import type { NativeAudioEngine } from '../codegen/generated/turboModules/NativeAudioEngine';
-import { AudioPlayerSlot } from './audio/AudioPlayerSlot';
+import { AudioPlayerSlot, type PlayerCallbacks } from './audio/AudioPlayerSlot';
 
 type Spec = NativeAudioEngine.Spec;
 type AudioItem = NativeAudioEngine.AudioItem;
