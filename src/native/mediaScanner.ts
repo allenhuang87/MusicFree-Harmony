@@ -3,6 +3,8 @@
  * 纯桥、React-free——`core/localMusic` 属主。正式代码从 `@/native/mediaScanner` 用，禁直接 import `./specs`
  * 事件（分批进度/完成/出错）由 core 订阅、按 scanId 丢弃已取消旧扫描的迟到事件
  */
+import { os } from '@/infra/device';
+
 import Native from './specs/NativeMediaScanner';
 
 import type {
@@ -21,12 +23,17 @@ export type {
     ScanErrorEvent,
 } from './specs/NativeMediaScanner';
 
-/** 当前平台是否提供扫描器（仅 Android；iOS 未实现，core/UI 据此隐藏本地音乐入口） */
-export const isMediaScannerSupported = Native != null;
+/**
+ * 当前平台是否提供扫描器（仅 Android；iOS 未实现，core/UI 据此隐藏本地音乐入口）
+ *
+ * 鸿蒙版：原生侧为尚未实现的模块提供了存根（见 src/native/downloadEngine.ts 的说明），
+ * 模块对象存在但不代表功能可用，故须同时排除鸿蒙。
+ */
+export const isMediaScannerSupported = Native != null && os !== 'harmony';
 
 // 守卫：不支持的平台上调用时明确报错，而非静默让事件永不到达
 function required(): NonNullable<typeof Native> {
-    if (Native == null) {
+    if (Native == null || os === 'harmony') {
         throw new Error('[MediaScanner] 本地音乐扫描在当前平台不可用');
     }
     return Native;
