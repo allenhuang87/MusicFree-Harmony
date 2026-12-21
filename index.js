@@ -23,6 +23,11 @@ const appName = 'MusicFree';
 Error.stackTraceLimit = 50;
 
 // 启动序列首步：同步装配容器 + 异步加载插件（不阻塞首屏）
-bootstrap();
+// bootstrap 是 async 函数：其中同步装配阶段（assembleContainer）抛出的异常会变成被拒绝的 Promise。
+// 若不接住，首屏仍会照常渲染，但装配中途断掉——尚未 provide 的单例为 undefined，随后以
+// 「cannot read property 'xxx' of undefined」这类与根因无关的报错浮出水面，真正的异常反而丢失。
+void bootstrap().catch(error => {
+    console.error('[MusicFree] 启动装配失败：', error);
+});
 
 AppRegistry.registerComponent(appName, () => App);
