@@ -4,6 +4,8 @@
  * 队列、并发、间隔、音源解析、registry、脱敏 tag 与通知文案由 core 负责
  * 业务代码统一从 `@/native/downloadEngine` 使用引擎，禁止直接 import `./specs`
  */
+import { os } from '@/infra/device';
+
 import Native from './specs/NativeDownloadEngine';
 
 import type {
@@ -164,12 +166,19 @@ export type DownloadRequest = Omit<SpecDownloadRequest, 'conflictStrategy'> & {
     conflictStrategy?: DownloadConflictStrategy;
 };
 
-/** 当前平台是否提供下载引擎；目前仅 Android 实现，core/UI 据此隐藏不支持平台的入口 */
-export const isDownloadEngineSupported = Native != null;
+/**
+ * 当前平台是否提供下载引擎；目前仅 Android 实现，core/UI 据此隐藏不支持平台的入口
+ *
+ * 鸿蒙版的注意点：RNOH 上，原生模块只要有 codegen 包装却没有 ArkTS 实现，JS 在取模块时就会抛出致命错误
+ * （`TurboModuleRegistry.get()` 来不及返回 null）。因此鸿蒙原生侧为尚未实现的模块提供了存根实现
+ * （见 harmony/entry/src/main/ets/turbomodule/UnimplementedStubTurboModules.ts），模块对象存在、但不代表功能可用。
+ * 故这里不能只看 Native 是否为 null，还要排除鸿蒙——否则界面会显示下载入口，点下去只会报错。
+ */
+export const isDownloadEngineSupported = Native != null && os !== 'harmony';
 
 // 守卫：不支持的平台在调用时立即报错，避免等待永不到达的事件
 function required(): NonNullable<typeof Native> {
-    if (Native == null) {
+    if (Native == null || os === 'harmony') {
         throw new Error('[DownloadEngine] 下载在当前平台不可用');
     }
     return Native;
