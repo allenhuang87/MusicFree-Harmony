@@ -4,10 +4,10 @@
  * 模块的 C++ / ArkTS 接口由 codegen-harmony 依据 src/native/specs 生成（见 codegen/generated），
  * 这里只负责「按名字把 JS 的调用接到具体的 ArkTS 实现」。
  *
- * 当前登记的实现分两类：
- * - 已实现：MusicFreeKv（键值存储）、NativeTimer（定时，替代实现）；
- * - 存根：NativeAudioEngine / NativeSystem / NativeSharedStorage —— 模块存在但功能未实现。
- *   它们是启动路径上的强制依赖（JS 侧以 getEnforcing 获取），缺少会使应用启动崩溃。
+ * 当前登记的实现：
+ * - MusicFreeKv（键值存储）、NativeTimer（定时，替代实现）、NativeAudioEngine（音频播放，基于 AVPlayer）、
+ *   NativeSystem（退出应用、沉浸式系统栏等 OS 门与动作）、NativeSharedStorage（文件另存 / 路径还原）。
+ * 这些模块是启动路径上的强制依赖（JS 侧以 getEnforcing 获取），缺少会使应用启动崩溃。
  *
  * 新增原生模块时：在下方 createTurboModule 中按名字返回实现类，并在 MODULE_NAMES 中登记。
  */
@@ -17,10 +17,8 @@ import type { TurboModule, TurboModuleContext } from '@rnoh/react-native-openhar
 import { KvTurboModule } from './turbomodule/KvTurboModule';
 import { NativeTimerTurboModule } from './turbomodule/NativeTimerTurboModule';
 import { NativeAudioEngineTurboModule } from './turbomodule/NativeAudioEngineTurboModule';
-import {
-  NativeSharedStorageTurboModule,
-  NativeSystemTurboModule,
-} from './turbomodule/UnimplementedStubTurboModules';
+import { NativeSystemTurboModule } from './turbomodule/NativeSystemTurboModule';
+import { NativeSharedStorageTurboModule } from './turbomodule/NativeSharedStorageTurboModule';
 
 /** 本工程登记的全部 TurboModule 名字 */
 const MODULE_NAMES: string[] = [

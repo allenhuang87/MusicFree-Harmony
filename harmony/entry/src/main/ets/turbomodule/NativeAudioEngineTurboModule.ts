@@ -1,18 +1,28 @@
 /**
- * NativeAudioEngine 的存根：模块存在，但不播放任何音频。
+ * NativeAudioEngine 的鸿蒙实现（基于 media.AVPlayer）。
  *
- * 这是 MusicFree 最核心的原生模块（播放、缓存、音效链）。JS 侧用 TurboModuleRegistry.getEnforcing
- * 获取它，原生侧缺少同名模块会导致应用启动崩溃，因此必须提供本存根——它让应用能够启动并显示界面。
- * 真正的鸿蒙播放引擎尚未实现；实现后用真实类替换本文件中的类，保持 NAME 不变。
+ * 职责对照 JS 侧的 spec（src/native/specs/NativeAudioEngine.ts）：
+ * - 双槽编排：current 正在播放、next 预解析好音源；current 自然播完后无缝切到 next，并发 audioEnd 事件
+ * - pull 模型：需要音源时发 resolveSource 事件向 JS 索要 URL，JS 用 provideSource(requestId, source) 回填；
+ *   25 秒未回填按 E_RESOLVE 处理
+ * - 状态机：把 AVPlayer 的状态映射为 spec 定义的 PlaybackState（idle / loading / buffering / playing /
+ *   paused / stopped / error）并经 stateChange 事件上报
+ * - 进度流控：按 progressIntervalMs 周期发 progress 事件，每条带递增的 deliveryId；JS 消费完调
+ *   ackProgress 放行下一条，避免 JS 繁忙时事件堆积
+ * - 音频焦点：来电、其他应用抢占等情况经 audioInterrupt 事件转发为 remote 事件，由 JS 决定后续
  *
- * 各方法的行为：
- * - getEngineVersion（同步）：返回明确的「未实现」标记，不抛错，避免仅查询版本就使调用方崩溃；
- * - 其余异步方法：返回被拒绝的 Promise，由调用方已有的错误处理提示用户；
- * - 其余同步方法：不产生任何效果（它们是事件回执 / 参数下发，没有有意义的失败路径可回报）。
+ * 事件名不带 on 前缀（stateChange 而非 onStateChange），这是 RNOH 上 TurboModule 事件的约定，
+ * JS 侧适配见 src/native/audioEngine.ts 的 subscribe()。
+ *
+ * 鸿蒙版的简化（相对 Android 的 ExoPlayer 实现）：
+ * - 不做边下边播的字节缓存（cacheEnabled 仅记录，getCacheSize 恒为 0）
+ * - 不做音效链（fx* 系列为 no-op，与 iOS 一致）
+ * - 不做通知栏 / 锁屏控制（AVSession 待后续接入）；自定义通知按钮与内嵌封面事件暂不发
  */
-import { TurboModule } from '@rnoh/react-native-openharmony/ts';
-import type { TurboModuleContext } from '@rnoh/react-native-openharmony/ts';
+
+import { TurboModule, type TurboModuleContext } from '@rnoh/react-native-openharmony/ts';
 import type { NativeAudioEngine } from '../codegen/generated/turboModules/NativeAudioEngine';
+import { AudioPlayerSlot } from './audio/AudioPlayerSlot';
 
 type Spec = NativeAudioEngine.Spec;
 type AudioItem = NativeAudioEngine.AudioItem;
@@ -22,116 +32,567 @@ type Progress = NativeAudioEngine.Progress;
 type CustomNotificationButtons = NativeAudioEngine.CustomNotificationButtons;
 type FxStats = NativeAudioEngine.FxStats;
 
-const MODULE_NAME = 'NativeAudioEngine';
-/** 未实现时返回的引擎版本；不应与任何真实引擎版本号相同 */
-export const UNIMPLEMENTED_ENGINE_VERSION = 'unimplemented-harmony';
+type PlaybackState = 'idle' | 'loading' | 'buffering' | 'playing' | 'paused' | 'stopped' | 'error';
+
+/** 引擎版本号；JS 侧用于区分能力 */
+const ENGINE_VERSION = 'harmony-avplayer-1';
+/** 向 JS 索要音源的超时（毫秒），与 Android 实现一致 */
+const RESOLVE_TIMEOUT_MS = 25_000;
+
+/** 音频焦点打断类型（audio.InterruptHint 的数值，避免为此引入 @kit.AudioKit 的类型） */
+const INTERRUPT_HINT_PAUSE = 2;
+const INTERRUPT_HINT_STOP = 3;
+const INTERRUPT_HINT_DUCK = 4;
+const INTERRUPT_HINT_UNDUCK = 5;
+
+/** 带错误码的拒绝：RNOH 会把 Error.code 原样传给 JS（见 ArkTSTurboModule.cpp），JS 侧据此判断 E_STOPPED 等 */
+class EngineError extends Error {
+  readonly code: string;
+
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+interface PendingResolve {
+  timer: number;
+  resolve: (source: AudioSource) => void;
+  reject: (e: Error) => void;
+}
+
+/** onError 事件 payload（item 仅在槽里有曲目时存在） */
+interface ErrorEventPayload {
+  slot: string;
+  code: string;
+  message: string;
+  item?: AudioItem;
+}
+
+/** setup() 下发的引擎选项（已应用默认值） */
+interface EngineOptions {
+  cacheEnabled: boolean;
+  maxCacheBytes: number;
+  progressIntervalMs: number;
+  mixWithOthers: boolean;
+}
+
+/** 一个槽：曲目元数据 + 播放器 + 音源。晋升时交换两个槽的 player 与数据 */
+class Slot {
+  player: AudioPlayerSlot = new AudioPlayerSlot();
+  /** 本次 load 的 occurrence 号，事件里原样回带，供 JS 丢弃迟到的旧事件 */
+  slotId = 0;
+  item: AudioItem | null = null;
+  source: AudioSource | null = null;
+
+  get loaded(): boolean {
+    return this.player.isReady;
+  }
+
+  clear(): void {
+    this.item = null;
+    this.source = null;
+    this.slotId = 0;
+  }
+}
 
 export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
-  public static readonly NAME = MODULE_NAME;
+  public static readonly NAME = 'NativeAudioEngine';
+
+  private current: Slot = new Slot();
+  private next: Slot = new Slot();
+  private readonly options: EngineOptions = {
+    cacheEnabled: false,
+    maxCacheBytes: 0,
+    progressIntervalMs: 500,
+    mixWithOthers: false,
+  };
+
+  private state: PlaybackState = 'idle';
+  /** 播放意图：停止态恒为 false */
+  private playWhenReady = false;
+  private rate = 1;
+  private volume = 1;
+
+  private nextRequestId = 1;
+  private nextDeliveryId = 1;
+  private readonly pendingResolves = new Map<number, PendingResolve>();
+  /** 已发送但尚未被 JS ack 的进度 deliveryId；JS ack 后才放行新的进度事件 */
+  private outstandingDelivery: number | null = null;
+  private latestProgress: Progress | null = null;
+  private progressTimer: number | null = null;
+  /** 串行化对槽的重建操作，避免并发的 setAudio 互相踩踏 */
+  private operationChain: Promise<void> = Promise.resolve();
+  /** 已为哪个 slotId 发过 started 事件（一次 load 只发一次） */
+  private startedSlotId: number | null = null;
 
   constructor(ctx: TurboModuleContext) {
     super(ctx);
   }
 
   getEngineVersion(): string {
-    return UNIMPLEMENTED_ENGINE_VERSION;
+    return ENGINE_VERSION;
   }
 
-  private reject(method: string): Promise<never> {
-    return Promise.reject(new Error(`${MODULE_NAME}.${method} 尚未在鸿蒙版中实现`));
+  async setup(options: SetupOptions): Promise<void> {
+    this.options.cacheEnabled = options.cacheEnabled;
+    this.options.maxCacheBytes = options.maxCacheBytes;
+    this.options.progressIntervalMs = Math.max(50, options.progressIntervalMs);
+    this.options.mixWithOthers = options.mixWithOthers;
+    await Promise.all([this.current.player.create(), this.next.player.create()]);
+    this.bindSlotCallbacks(this.current, true);
+    this.bindSlotCallbacks(this.next, false);
   }
 
-  setup(_options: SetupOptions): Promise<void> {
-    return this.reject('setup');
+  // —— 事件订阅（RNOH 约定：原生提供 addListener / removeListeners，JS 用 NativeEventEmitter 订阅）——
+  addListener(_eventName: string): void {}
+
+  removeListeners(_count: number): void {}
+
+  ackProgress(deliveryId: number): void {
+    if (this.outstandingDelivery === deliveryId) {
+      this.outstandingDelivery = null;
+      // JS 已消费上一条，若有期间积压的最新进度则立即补发
+      if (this.latestProgress !== null) {
+        const progress = this.latestProgress;
+        this.latestProgress = null;
+        this.emitProgress(progress);
+      }
+    }
   }
 
-  ackProgress(_deliveryId: number): void {}
-
-  provideSource(_requestId: number, _source: AudioSource | null): void {}
-
-  setAudio(_item: AudioItem, _autoPlay: boolean, _next: AudioItem | null, _keepIntent: boolean): Promise<void> {
-    return this.reject('setAudio');
+  provideSource(requestId: number, source: AudioSource | null): void {
+    const pending = this.pendingResolves.get(requestId);
+    if (pending === undefined) {
+      // 已超时或已被新的操作取消：忽略迟到回填
+      return;
+    }
+    clearTimeout(pending.timer);
+    this.pendingResolves.delete(requestId);
+    if (source === null || typeof source.url !== 'string' || source.url.length === 0) {
+      pending.reject(new EngineError('E_RESOLVE', '音源解析失败'));
+      return;
+    }
+    pending.resolve(source);
   }
 
-  setNext(_next: AudioItem | null): Promise<void> {
-    return this.reject('setNext');
+  setAudio(item: AudioItem, autoPlay: boolean, next: AudioItem | null, keepIntent: boolean): Promise<void> {
+    return this.enqueue(async () => {
+      if (this.state === 'stopped') {
+        // 停止态由 JS 先恢复（resume 会重新 setAudio）；keepIntent 的重建在此不生效
+        throw new EngineError('E_STOPPED', '引擎处于停止状态');
+      }
+      const shouldPlay = keepIntent ? this.playWhenReady : autoPlay;
+      this.playWhenReady = shouldPlay;
+      await this.loadSlot(this.current, item, 'current');
+      if (shouldPlay) {
+        await this.current.player.play();
+        this.setState('playing');
+        this.emitStarted(this.current);
+        this.startProgressLoop();
+      } else {
+        this.setState('paused');
+      }
+      // next 的预载（解析音源、建解码器）可能耗时数秒，放到后台排队进行，不阻塞本方法的 Promise，
+      // 以免拖慢 JS 侧的切歌流程；失败不影响当前播放，由 loadSlot 经 error(slot=next) 事件告知 JS
+      void this.enqueue(() => this.prepareNext(next));
+    });
+  }
+
+  setNext(next: AudioItem | null): Promise<void> {
+    return this.enqueue(async () => {
+      await this.prepareNext(next);
+    });
   }
 
   play(): Promise<void> {
-    return this.reject('play');
+    return this.enqueue(async () => {
+      this.playWhenReady = true;
+      if (!this.current.loaded) {
+        return;
+      }
+      await this.current.player.play();
+      this.setState('playing');
+      this.emitStarted(this.current);
+      this.startProgressLoop();
+    });
   }
 
   pause(): Promise<void> {
-    return this.reject('pause');
+    return this.enqueue(async () => {
+      this.playWhenReady = false;
+      if (!this.current.loaded) {
+        return;
+      }
+      await this.current.player.pause();
+      this.setState('paused');
+    });
   }
 
   stop(): Promise<void> {
-    return this.reject('stop');
+    return this.enqueue(async () => {
+      this.playWhenReady = false;
+      this.cancelPendingResolves();
+      await Promise.all([this.current.player.stop(), this.next.player.stop()]);
+      this.current.clear();
+      this.next.clear();
+      this.setState('stopped');
+    });
   }
 
-  seekTo(_seconds: number): Promise<void> {
-    return this.reject('seekTo');
+  seekTo(seconds: number): Promise<void> {
+    return this.enqueue(async () => {
+      await this.current.player.seekTo(seconds);
+    });
   }
 
-  setRate(_rate: number): Promise<void> {
-    return this.reject('setRate');
+  async setRate(rate: number): Promise<void> {
+    if (!(rate > 0)) {
+      throw new EngineError('E_INVALID', 'rate 必须大于 0');
+    }
+    this.rate = rate;
+    this.current.player.setRate(rate);
   }
 
-  getRate(): Promise<number> {
-    return this.reject('getRate');
+  async getRate(): Promise<number> {
+    return this.rate;
   }
 
-  setVolume(_volume: number): Promise<void> {
-    return this.reject('setVolume');
+  async setVolume(volume: number): Promise<void> {
+    this.volume = Math.min(1, Math.max(0, volume));
+    this.current.player.setVolume(this.volume);
   }
 
-  setMixWithOthers(_enabled: boolean): void {}
-
-  getProgress(): Promise<Progress> {
-    return this.reject('getProgress');
+  setMixWithOthers(enabled: boolean): void {
+    this.options.mixWithOthers = enabled;
   }
 
-  getState(): Promise<string> {
-    return this.reject('getState');
+  async getProgress(): Promise<Progress> {
+    const durationMs = this.current.player.durationMs;
+    return {
+      position: this.current.player.currentMs / 1000,
+      duration: durationMs > 0 ? durationMs / 1000 : 0,
+      buffered: this.current.player.bufferedMs / 1000,
+    };
   }
 
-  getPlayWhenReady(): Promise<boolean> {
-    return this.reject('getPlayWhenReady');
+  async getState(): Promise<string> {
+    return this.state;
   }
 
-  updateMeta(_item: AudioItem): Promise<void> {
-    return this.reject('updateMeta');
+  async getPlayWhenReady(): Promise<boolean> {
+    return this.playWhenReady;
+  }
+
+  async updateMeta(item: AudioItem): Promise<void> {
+    if (this.current.item !== null && this.current.item.slotId === item.slotId) {
+      this.current.item = item;
+    } else if (this.next.item !== null && this.next.item.slotId === item.slotId) {
+      this.next.item = item;
+    }
   }
 
   reset(): Promise<void> {
-    return this.reject('reset');
+    return this.enqueue(async () => {
+      this.playWhenReady = false;
+      this.cancelPendingResolves();
+      await Promise.all([this.current.player.stop(), this.next.player.stop()]);
+      this.current.clear();
+      this.next.clear();
+      this.startedSlotId = null;
+      this.setState('idle');
+    });
   }
 
   setCustomNotificationButtons(_buttons: CustomNotificationButtons): void {}
 
-  getCacheSize(): Promise<number> {
-    return this.reject('getCacheSize');
+  // —— 缓存：鸿蒙版不做边下边播的字节缓存 ——
+  async getCacheSize(): Promise<number> {
+    return 0;
   }
 
-  clearCache(): Promise<void> {
-    return this.reject('clearCache');
-  }
+  async clearCache(): Promise<void> {}
 
-  removeCache(_item: AudioItem): Promise<void> {
-    return this.reject('removeCache');
-  }
+  async removeCache(_item: AudioItem): Promise<void> {}
 
+  // —— 音效链：鸿蒙版不提供（与 iOS 一致）——
   fxSetChain(_chainJson: string): Promise<void> {
-    return this.reject('fxSetChain');
+    return Promise.resolve();
   }
 
   fxSetParam(_nodeId: string, _param: string, _value: number): void {}
 
-  fxGetStats(): Promise<FxStats> {
-    return this.reject('fxGetStats');
+  async fxGetStats(): Promise<FxStats> {
+    return {
+      active: false,
+      sampleRate: 0,
+      channels: 0,
+      framesProcessed: 0,
+      inputPeak: 0,
+      outputPeak: 0,
+      inputRms: 0,
+      outputRms: 0,
+    };
   }
 
   fxGetBuiltins(): Promise<string> {
-    return this.reject('fxGetBuiltins');
+    return Promise.reject(new EngineError('E_FX_UNSUPPORTED', '鸿蒙版不提供音效'));
+  }
+
+  __onDestroy__() {
+    super.__onDestroy__();
+    this.cancelPendingResolves();
+    this.stopProgressLoop();
+    this.current.player.release().catch(() => undefined);
+    this.next.player.release().catch(() => undefined);
+  }
+
+  // ———————————————————————— 内部实现 ————————————————————————
+
+  /** 把操作排队执行，保证 setAudio / play / stop 等按调用顺序生效 */
+  private enqueue(operation: () => Promise<void>): Promise<void> {
+    const run = this.operationChain.then(operation, operation);
+    this.operationChain = run.catch(() => undefined);
+    return run;
+  }
+
+  /** 解析 next 槽音源；失败不影响当前播放，由 loadSlot 发 error(slot=next) 事件告知 JS */
+  private async prepareNext(next: AudioItem | null): Promise<void> {
+    if (next === null) {
+      await this.next.player.stop();
+      this.next.clear();
+      return;
+    }
+    try {
+      await this.loadSlot(this.next, next, 'next');
+    } catch (_e) {
+      // 已在 loadSlot 中上报，这里不向上抛，避免打断 current
+    }
+  }
+
+  /** 为某个槽解析音源并加载到可播放状态 */
+  private async loadSlot(slot: Slot, item: AudioItem, slotName: 'current' | 'next'): Promise<void> {
+    if (slotName === 'current') {
+      this.setState('loading');
+    }
+    slot.slotId = item.slotId ?? 0;
+    slot.item = item;
+    slot.source = null;
+    try {
+      const source = await this.resolveSource(item);
+      await slot.player.load({ url: source.url, headers: source.headers as Record<string, string> | undefined });
+      slot.source = source;
+      slot.player.setVolume(this.volume);
+      slot.player.setRate(this.rate);
+    } catch (e) {
+      const code = e instanceof EngineError ? e.code : 'E_SOURCE';
+      const message = e instanceof Error ? e.message : String(e);
+      this.emitError(slot, slotName, code === 'E_CANCELLED' ? 'E_UNKNOWN' : code, message);
+      slot.clear();
+      throw e;
+    }
+  }
+
+  /** 向 JS 索要音源：发 resolveSource 事件，等待 provideSource 回填或超时 */
+  private resolveSource(item: AudioItem): Promise<AudioSource> {
+    return new Promise<AudioSource>((resolve, reject) => {
+      const requestId = this.nextRequestId++;
+      const timer = setTimeout(() => {
+        this.pendingResolves.delete(requestId);
+        reject(new EngineError('E_RESOLVE', '音源解析超时'));
+      }, RESOLVE_TIMEOUT_MS);
+      this.pendingResolves.set(requestId, { timer, reject, resolve });
+      this.ctx.rnInstance.emitDeviceEvent('resolveSource', { requestId, item });
+    });
+  }
+
+  private cancelPendingResolves(): void {
+    this.pendingResolves.forEach(pending => {
+      clearTimeout(pending.timer);
+      pending.reject(new EngineError('E_CANCELLED', '操作已被取消'));
+    });
+    this.pendingResolves.clear();
+  }
+
+  private setState(state: PlaybackState): void {
+    if (this.state === state) {
+      return;
+    }
+    this.state = state;
+    if (state === 'stopped' || state === 'idle') {
+      this.playWhenReady = false;
+    }
+    this.ctx.rnInstance.emitDeviceEvent('stateChange', { state });
+  }
+
+  private emitStarted(slot: Slot): void {
+    if (slot.item === null || slot.slotId === this.startedSlotId) {
+      return;
+    }
+    this.startedSlotId = slot.slotId;
+    this.ctx.rnInstance.emitDeviceEvent('started', { item: slot.item });
+  }
+
+  private emitError(slot: Slot, slotName: 'current' | 'next', code: string, message: string): void {
+    const payload: ErrorEventPayload = { slot: slotName, code, message };
+    if (slot.item !== null) {
+      payload.item = slot.item;
+    }
+    this.ctx.rnInstance.emitDeviceEvent('error', payload);
+  }
+
+  /** 当前曲目自然播完：把 next 晋升为 current，发 audioEnd 事件；无 next 则进入 stopped */
+  private onCurrentEnded(): void {
+    void this.enqueue(async () => {
+      const ended = this.current.item;
+      if (this.next.loaded && this.next.item !== null) {
+        const promoted = this.next.item;
+        await this.current.player.stop();
+        this.current.clear();
+        this.swapSlots();
+        this.bindSlotCallbacks(this.current, true);
+        this.bindSlotCallbacks(this.next, false);
+        if (this.playWhenReady) {
+          await this.current.player.play();
+          this.setState('playing');
+          this.emitStarted(this.current);
+        } else {
+          this.setState('paused');
+        }
+        this.ctx.rnInstance.emitDeviceEvent('audioEnd', { ended, promoted });
+      } else {
+        this.playWhenReady = false;
+        await this.current.player.stop();
+        this.current.clear();
+        this.setState('stopped');
+        this.ctx.rnInstance.emitDeviceEvent('audioEnd', { ended });
+      }
+    });
+  }
+
+  /** 交换 current 与 next 两个槽（播放器实例与数据一并交换） */
+  private swapSlots(): void {
+    const a = this.current;
+    const b = this.next;
+    const playerA = a.player;
+    a.player = b.player;
+    b.player = playerA;
+    const slotIdA = a.slotId;
+    const itemA = a.item;
+    const sourceA = a.source;
+    a.slotId = b.slotId;
+    a.item = b.item;
+    a.source = b.source;
+    b.slotId = slotIdA;
+    b.item = itemA;
+    b.source = sourceA;
+  }
+
+  /** 把槽的播放器事件接到引擎上；isCurrent 决定该槽的播完 / 焦点事件是否驱动引擎状态 */
+  private bindSlotCallbacks(slot: Slot, isCurrent: boolean): void {
+    const callbacks: PlayerCallbacks = {};
+    if (isCurrent) {
+      callbacks.onEnded = (): void => this.onCurrentEnded();
+      callbacks.onBuffering = (buffering: boolean): void => this.onCurrentBuffering(buffering);
+      callbacks.onInterrupt = (hint: number): void => this.onAudioInterrupt(hint);
+      callbacks.onError = (message: string): void => this.onCurrentError(message);
+    }
+    slot.player.setCallbacks(callbacks);
+  }
+
+  private onCurrentBuffering(buffering: boolean): void {
+    if (buffering && this.state === 'playing') {
+      this.setState('buffering');
+    } else if (!buffering && this.state === 'buffering') {
+      this.setState('playing');
+    }
+  }
+
+  private onCurrentError(message: string): void {
+    if (this.current.item === null) {
+      return;
+    }
+    this.emitError(this.current, 'current', 'E_DECODE', message);
+    this.playWhenReady = false;
+    this.setState('error');
+  }
+
+  /** 音频焦点：系统强制暂停 / 停止时已自行处理，只需同步 JS 的意图；非强制时交由 JS 决定 */
+  private onAudioInterrupt(hint: number): void {
+    switch (hint) {
+      case INTERRUPT_HINT_PAUSE:
+        this.playWhenReady = false;
+        this.setState('paused');
+        this.ctx.rnInstance.emitDeviceEvent('remote', { command: 'pause', payload: { permanent: false } });
+        break;
+      case INTERRUPT_HINT_STOP:
+        this.playWhenReady = false;
+        this.setState('stopped');
+        this.ctx.rnInstance.emitDeviceEvent('remote', { command: 'pause', payload: { permanent: true } });
+        break;
+      case INTERRUPT_HINT_DUCK:
+        this.ctx.rnInstance.emitDeviceEvent('remote', { command: 'duck', payload: { paused: false, permanent: false } });
+        break;
+      case INTERRUPT_HINT_UNDUCK:
+        this.ctx.rnInstance.emitDeviceEvent('remote', { command: 'duck', payload: { paused: false, permanent: false } });
+        break;
+      default:
+        break;
+    }
+  }
+
+  // ———————————————————————— 进度上报 ————————————————————————
+
+  private startProgressLoop(): void {
+    if (this.progressTimer !== null) {
+      return;
+    }
+    this.progressTimer = setInterval(() => this.tickProgress(), this.options.progressIntervalMs);
+  }
+
+  private stopProgressLoop(): void {
+    if (this.progressTimer !== null) {
+      clearInterval(this.progressTimer);
+      this.progressTimer = null;
+    }
+    this.outstandingDelivery = null;
+    this.latestProgress = null;
+  }
+
+  private tickProgress(): void {
+    if (this.state !== 'playing' && this.state !== 'buffering' && this.state !== 'paused') {
+      this.stopProgressLoop();
+      return;
+    }
+    if (this.current.item === null) {
+      return;
+    }
+    const durationMs = this.current.player.durationMs;
+    const progress: Progress = {
+      position: this.current.player.currentMs / 1000,
+      duration: durationMs > 0 ? durationMs / 1000 : 0,
+      buffered: this.current.player.bufferedMs / 1000,
+    };
+    if (this.outstandingDelivery !== null) {
+      // 上一条尚未被 ack：只保留最新样本，ack 后补发
+      this.latestProgress = progress;
+      return;
+    }
+    this.emitProgress(progress);
+  }
+
+  private emitProgress(progress: Progress): void {
+    if (this.current.item === null) {
+      return;
+    }
+    const deliveryId = this.nextDeliveryId++;
+    this.outstandingDelivery = deliveryId;
+    this.ctx.rnInstance.emitDeviceEvent('progress', {
+      deliveryId,
+      position: progress.position,
+      duration: progress.duration,
+      buffered: progress.buffered,
+      slotId: this.current.slotId,
+    });
   }
 }

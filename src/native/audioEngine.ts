@@ -4,11 +4,13 @@
  * 正式代码一律从 `@/native/audioEngine` 用引擎，禁直接 import `./specs`。业务（音质排序 / 相似歌 / mediaCache / toast）留 core
  */
 import Native from './specs/NativeAudioEngine';
+import { NativeEventEmitter, type EventSubscription } from 'react-native';
 
 import type {
     AudioItem,
     AudioSource,
     Progress,
+    ProgressEvent,
     FxStats,
     SetupOptions,
     RemotePayload,
@@ -168,14 +170,45 @@ interface ProgressDispatcher {
 
 const runtime = globalThis as typeof globalThis & {
     __musicFreeAudioProgressDispatcher?: ProgressDispatcher;
+    __musicFreeAudioEventEmitter?: NativeEventEmitter;
 };
+
+/**
+ * 订阅原生引擎事件。
+ *
+ * 上游按 React Native Codegen 的约定声明事件（`Native.onStateChange(cb)` 这类 EventEmitter 属性），
+ * 该属性由 RN 的原生 TurboModule 绑定在运行时提供。RNOH 0.82 的 ArkTS TurboModule 不提供这套机制，
+ * `Native.onStateChange` 在鸿蒙上是 undefined；它支持的是另一种约定：原生模块实现
+ * addListener / removeListeners，JS 用 NativeEventEmitter 按事件名订阅，事件名不带 on 前缀
+ * （onStateChange → stateChange）。对照：react-native-keyboard-controller 的鸿蒙移植版即如此。
+ *
+ * 这里优先走 Codegen 的 EventEmitter（Android / iOS / 单元测试的 mock），缺失时回退到
+ * NativeEventEmitter，使同一份业务代码在两端都能工作。
+ */
+function subscribe<T>(emitter: unknown, eventName: string, cb: (payload: T) => void): Unsubscribe {
+    const codegenEmitter = emitter as
+        | ((listener: (payload: T) => void) => EventSubscription)
+        | undefined;
+    if (typeof codegenEmitter === 'function') {
+        return codegenEmitter(cb).remove;
+    }
+    const nativeEmitter =
+        runtime.__musicFreeAudioEventEmitter ??
+        (runtime.__musicFreeAudioEventEmitter = new NativeEventEmitter(
+            // 走到这条分支时，原生侧按 RNOH 的约定实现了 addListener / removeListeners（鸿蒙的
+            // NativeAudioEngineTurboModule 即如此）；Spec 类型是按 Codegen 约定声明的，故在此补上这两个方法
+            Native as unknown as { addListener: (eventName: string) => void; removeListeners: (count: number) => void },
+        ));
+    const subscription = nativeEmitter.addListener(eventName, cb);
+    return () => subscription.remove();
+}
 
 // 原生只建一条进度订阅：JS 内扇出，并等本次全部消费者 settle 后统一 ack 一次
 const progressDispatcher =
     runtime.__musicFreeAudioProgressDispatcher ??
     (() => {
         const dispatcher: ProgressDispatcher = { consumers: new Map() };
-        Native.onProgress(e => {
+        subscribe<ProgressEvent>(Native.onProgress, 'progress', e => {
             const progress = {
                 position: e.position,
                 duration: e.duration,
@@ -248,11 +281,11 @@ export const audioEngine = {
     fxGetStats: (): Promise<FxStats> => Native.fxGetStats(),
     fxGetBuiltins: (): Promise<string> => Native.fxGetBuiltins(),
 
-    // —— 事件：解包 payload、返回退订 ——
-    onStateChange: (cb: (state: PlaybackState) => void): Unsubscribe => {
-        const sub = Native.onStateChange(e => cb(e.state as PlaybackState));
-        return () => sub.remove();
-    },
+    // —— 事件：解包 payload、返回退订（经 subscribe 兼容 Codegen EventEmitter 与 RNOH 的 NativeEventEmitter）——
+    onStateChange: (cb: (state: PlaybackState) => void): Unsubscribe =>
+        subscribe<{ state: string }>(Native.onStateChange, 'stateChange', e =>
+            cb(e.state as PlaybackState),
+        ),
     onProgress: (cb: ProgressConsumer): Unsubscribe => {
         const token = {};
         progressDispatcher.consumers.set(token, cb);
@@ -260,48 +293,47 @@ export const audioEngine = {
     },
     onAudioEnd: (
         cb: (ended: AudioItem, promoted: AudioItem | null) => void,
-    ): Unsubscribe => {
-        const sub = Native.onAudioEnd(e => cb(e.ended, e.promoted ?? null));
-        return () => sub.remove();
-    },
-    onStarted: (cb: (item: AudioItem) => void): Unsubscribe => {
-        const sub = Native.onStarted(e => cb(e.item));
-        return () => sub.remove();
-    },
+    ): Unsubscribe =>
+        subscribe<{ ended: AudioItem; promoted?: AudioItem }>(
+            Native.onAudioEnd,
+            'audioEnd',
+            e => cb(e.ended, e.promoted ?? null),
+        ),
+    onStarted: (cb: (item: AudioItem) => void): Unsubscribe =>
+        subscribe<{ item: AudioItem }>(Native.onStarted, 'started', e => cb(e.item)),
     onEmbeddedArtwork: (
         cb: (item: AudioItem, uri: string) => void,
-    ): Unsubscribe => {
-        const sub = Native.onEmbeddedArtwork(e => cb(e.item, e.uri));
-        return () => sub.remove();
-    },
-    onError: (cb: (error: AudioError) => void): Unsubscribe => {
-        const sub = Native.onError(e =>
-            cb({
-                item: e.item ?? undefined,
-                slot: e.slot as ErrorSlot,
-                code: e.code as AudioErrorCode,
-                message: e.message,
-            }),
-        );
-        return () => sub.remove();
-    },
-    onRemote: (cb: (action: RemoteAction) => void): Unsubscribe => {
-        const sub = Native.onRemote(e =>
+    ): Unsubscribe =>
+        subscribe<{ item: AudioItem; uri: string }>(
+            Native.onEmbeddedArtwork,
+            'embeddedArtwork',
+            e => cb(e.item, e.uri),
+        ),
+    onError: (cb: (error: AudioError) => void): Unsubscribe =>
+        subscribe<{ item?: AudioItem; slot: string; code: string; message: string }>(
+            Native.onError,
+            'error',
+            e =>
+                cb({
+                    item: e.item ?? undefined,
+                    slot: e.slot as ErrorSlot,
+                    code: e.code as AudioErrorCode,
+                    message: e.message,
+                }),
+        ),
+    onRemote: (cb: (action: RemoteAction) => void): Unsubscribe =>
+        subscribe<{ command: string; payload?: RemotePayload }>(Native.onRemote, 'remote', e =>
             cb({
                 command: e.command as RemoteCommand,
                 payload: e.payload ?? undefined,
             }),
-        );
-        return () => sub.remove();
-    },
+        ),
     onCustomNotificationButton: (
         cb: (button: CustomNotificationButtonId) => void,
-    ): Unsubscribe => {
-        const sub = Native.onCustomNotificationButton(e =>
+    ): Unsubscribe =>
+        subscribe<{ button: string }>(Native.onCustomNotificationButton, 'customNotificationButton', e =>
             cb(e.button as CustomNotificationButtonId),
-        );
-        return () => sub.remove();
-    },
+        ),
 
     /**
      * pull 模型关键助手：把 core 注入的「item → source」异步 resolver 编织进
@@ -310,8 +342,8 @@ export const audioEngine = {
      */
     setSourceResolver: (
         resolve: (item: AudioItem) => Promise<AudioSource | null>,
-    ): Unsubscribe => {
-        const sub = Native.onResolveSource(async ({ requestId, item }) => {
+    ): Unsubscribe =>
+        subscribe<{ requestId: number; item: AudioItem }>(Native.onResolveSource, 'resolveSource', async ({ requestId, item }) => {
             let source: AudioSource | null = null;
             try {
                 source = await resolve(item);
@@ -319,7 +351,5 @@ export const audioEngine = {
                 source = null;
             }
             Native.provideSource(requestId, source);
-        });
-        return () => sub.remove();
-    },
+        }),
 };
