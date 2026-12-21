@@ -41,7 +41,10 @@ function(manual_link_libraries target)
     # 须排在库自带的 generated/ 目录之前才会被优先使用，因此用 BEFORE 把 compat/ 放到搜索路径的最前面。
     # 见 compat/react/renderer/components/react_native_safe_area_context/Props.h
     target_include_directories(rnoh_safe_area BEFORE PRIVATE "${RNOH_APP_DIR}/compat")
+    # 同上，react-native-svg 自带的 generated/.../react_native_svg/Props.h 中有 47 处 butter::map，
+    # compat/ 下放了该头文件的修正副本。见 compat/react/renderer/components/react_native_svg/Props.h
     add_subdirectory("${OH_MODULES_DIR}/@react-native-oh-tpl/react-native-svg/src/main/cpp" ./rnoh_svg)
+    target_include_directories(rnoh_svg BEFORE PRIVATE "${RNOH_APP_DIR}/compat")
 
     set(MANUALLY_LINKED_LIBRARIES
         rnoh_gesture_handler
