@@ -6,9 +6,12 @@
 // 它们的 CMake 目标在 CMakeLists.txt 的 manual_link_libraries 中链接。
 // - react-native-gesture-handler：虽带 autolinking 配置，但其 ArkTS 包类继承自旧基类 RNPackage，
 //   无法放进自动生成的 RNOHPackage[]，故 ArkTS 与 C++ 两侧都改为手动接入。
+// - react-native-screens：带 autolinking 配置但未声明包类名，自动链接猜测的类名与库中真实类名不符，
+//   故两侧都改为手动接入。
 // - react-native-svg：C++ 库只含组件实现、没有包类，由 ArkTS 侧的 SvgPackage 注册，故不在此出现。
 // - react-native-linear-gradient：纯 C++ 实现，ArkTS 入口为空。
 #include "RnohReactNativeHarmonyGestureHandlerPackage.h"
+#include "RnohReactNativeHarmonyScreensPackage.h"
 #include "ReanimatedPackage.h"
 #include "ReanimatedWorkletPackage.h"
 #include "ViewPagerPackage.h"
@@ -25,6 +28,7 @@ std::vector<std::shared_ptr<Package>> PackageProvider::getPackages(
   auto packages = createRNOHPackages(ctx);
   // 手动链接的三方库原生包
   packages.push_back(std::make_shared<rnoh::ReactNativeOhTplReactNativeGestureHandlerPackage>(ctx));
+  packages.push_back(std::make_shared<rnoh::RnohReactNativeHarmonyScreensPackage>(ctx));
   packages.push_back(std::make_shared<rnoh::ReanimatedPackage>(ctx));
   packages.push_back(std::make_shared<rnoh::ReanimatedWorkletPackage>(ctx));
   packages.push_back(std::make_shared<rnoh::ViewPagerPackage>(ctx));

@@ -24,7 +24,9 @@
     "@react-native-oh-tpl/react-native-permissions": "file:../node_modules/@react-native-oh-tpl/react-native-permissions/harmony/permissions.har",
     "@react-native-oh-tpl/react-native-safe-area-context": "file:../node_modules/@react-native-oh-tpl/react-native-safe-area-context/harmony/safe_area.har",
     "@react-native-oh-tpl/react-native-svg": "file:../node_modules/@react-native-oh-tpl/react-native-svg/harmony/svg.har",
-    // ---- 以下由 RNOH autolinking 管理（react-native link-harmony 在每次构建时生成，请勿手动改动） ----
+    // ---- 以下三个库的 package.json 带 autolinking 配置，react-native link-harmony 会把它们的 .har 依赖写到这里 ----
+    // 其中 gesture-handler 与 screens 已用 --exclude-npm-packages 排除出自动链接、改为手动接入
+    //（原因见 entry/hvigorfile.ts），但 .har 仍需安装，故依赖声明保留在此。
     "@react-native-oh-tpl/react-native-gesture-handler": "file:../node_modules/@react-native-oh-tpl/react-native-gesture-handler/harmony/gesture_handler.har",
     "@react-native-oh-tpl/react-native-screens": "file:../node_modules/@react-native-oh-tpl/react-native-screens/harmony/screens.har",
     "@react-native-ohos/react-native-keyboard-controller": "file:../node_modules/@react-native-ohos/react-native-keyboard-controller/harmony/keyboard_controller.har"
@@ -41,9 +43,3 @@
     "@react-native-ohos/react-native-worklets": "file:../node_modules/@react-native-ohos/react-native-worklets/harmony/worklets.har"
   }
 }
-
-
-
-
-
-

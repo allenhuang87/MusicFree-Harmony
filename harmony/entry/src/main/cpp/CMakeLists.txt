@@ -30,6 +30,11 @@ function(manual_link_libraries target)
     # ReactCommon/cxxreact/）。compat/ 下放了一个兼容头文件，仅为该目标补上旧路径；
     # 见 compat/react/renderer/debug/SystraceSection.h
     target_include_directories(rnoh_gesture_handler PRIVATE "${RNOH_APP_DIR}/compat")
+    # react-native-screens 的 package.json 虽带 harmony.autolinking 配置，但没有声明 etsPackageClassName /
+    # cppPackageClassName，自动链接只能按包名猜测类名（ReactNativeOhTplReactNativeScreensPackage），
+    # 与库中真实的类名（RNOHScreensPackage / RnohReactNativeHarmonyScreensPackage）不符，导致生成的
+    # RNOHPackagesFactory 引用不存在的头文件。故两侧均手动接入（并用 --exclude-npm-packages 排除出自动链接）
+    add_subdirectory("${OH_MODULES_DIR}/@react-native-oh-tpl/react-native-screens/src/main/cpp" ./rnoh_screens)
     add_subdirectory("${OH_MODULES_DIR}/@react-native-ohos/react-native-reanimated/src/main/cpp" ./rnoh_reanimated)
     add_subdirectory("${OH_MODULES_DIR}/@react-native-ohos/react-native-worklets/src/main/cpp" ./rnoh_worklets)
     add_subdirectory("${OH_MODULES_DIR}/@react-native-oh-tpl/react-native-linear-gradient/src/main/cpp" ./rnoh_linear_gradient)
@@ -57,6 +62,7 @@ function(manual_link_libraries target)
 
     set(MANUALLY_LINKED_LIBRARIES
         rnoh_gesture_handler
+        rnoh_screens
         rnoh_reanimated
         rnoh_worklets
         rnoh_linear_gradient

@@ -12,6 +12,8 @@
  * - react-native-linear-gradient 是纯 C++ 实现（ArkTS 入口为空），只在 C++ 侧接入。
  * - react-native-gesture-handler 的包类继承自旧基类 RNPackage（而非 RNOHPackage），
  *   无法放进自动链接生成的 RNOHPackage[]，因此也改为手动接入，并用 --exclude-npm-packages 排除出自动链接。
+ * - react-native-screens 的 package.json 没有声明包类名，自动链接猜测的类名与库中真实类名不符，
+ *   因此也改为手动接入，并用 --exclude-npm-packages 排除出自动链接。
  *
  * 返回类型为 RNPackage[]：它是 RNOHPackage 的基类，可同时容纳上述两类的包。
  */
@@ -19,6 +21,7 @@
 import type { RNPackage, RNPackageContext } from '@rnoh/react-native-openharmony';
 import { createRNOHPackages as createRNOHPackagesAutolinking } from './RNOHPackagesFactory';
 import ReactNativeOhTplReactNativeGestureHandlerPackage from '@react-native-oh-tpl/react-native-gesture-handler';
+import RNOHScreensPackage from '@react-native-oh-tpl/react-native-screens';
 import { ReanimatedPackage } from '@react-native-ohos/react-native-reanimated';
 import { ReanimatedWorkletPackage } from '@react-native-ohos/react-native-worklets';
 import { RNDeviceInfoPackage } from '@react-native-oh-tpl/react-native-device-info';
@@ -38,6 +41,7 @@ export function getRNOHPackages(ctx: RNPackageContext): RNPackage[] {
     ...createRNOHPackagesAutolinking(ctx),
     // 2. 手动接入的三方库
     new ReactNativeOhTplReactNativeGestureHandlerPackage(ctx),
+    new RNOHScreensPackage(ctx),
     new ReanimatedPackage(ctx),
     new ReanimatedWorkletPackage(ctx),
     new SvgPackage(ctx),

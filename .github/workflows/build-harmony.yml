@@ -72,13 +72,15 @@ jobs:
       - name: 自动链接三方库
         # 生成 ets/RNOHPackagesFactory.ets、cpp/RNOHPackagesFactory.h、cpp/autolinking.cmake。
         # 这三个文件按设计不入库，由本步骤生成；缺少它们时原生工程无法编译。
-        # --exclude-npm-packages：react-native-gesture-handler 的包类继承自旧基类 RNPackage，
-        # 无法进入自动生成的 RNOHPackage[]，改为在原生工程中手动接入（见 PackageProvider.ets）。
+        # --exclude-npm-packages：以下两个库改在原生工程中手动接入（见 PackageProvider.ets / CMakeLists.txt）。
+        #   react-native-gesture-handler：其包类继承自旧基类 RNPackage，无法进入自动生成的 RNOHPackage[]。
+        #   react-native-screens：其 package.json 未声明包类名，自动链接猜测的类名与库中真实类名不符。
+        # 排除列表须与 harmony/entry/hvigorfile.ts 中的 excludeNpmPackages 保持一致。
         run: >
           node node_modules/react-native/cli.js link-harmony
           --harmony-project-path ./harmony
           --node-modules-path ./node_modules
-          --exclude-npm-packages @react-native-oh-tpl/react-native-gesture-handler
+          --exclude-npm-packages @react-native-oh-tpl/react-native-gesture-handler @react-native-oh-tpl/react-native-screens
 
       - name: 生成原生模块胶水代码
         run: npm run harmony:codegen
@@ -122,7 +124,7 @@ jobs:
           node node_modules/react-native/cli.js link-harmony \
             --harmony-project-path ./harmony \
             --node-modules-path ./node_modules \
-            --exclude-npm-packages @react-native-oh-tpl/react-native-gesture-handler
+            --exclude-npm-packages @react-native-oh-tpl/react-native-gesture-handler @react-native-oh-tpl/react-native-screens
           npm run harmony:codegen
 
       - name: 生成 JS 包
