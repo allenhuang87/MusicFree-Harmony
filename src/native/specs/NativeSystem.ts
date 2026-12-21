@@ -58,6 +58,14 @@ export interface Spec extends TurboModule {
      * RN 的 StatusBar 只管状态栏、导航栏显隐 RN 未暴露，两栏要整体进出故收在此桥；iOS no-op
      */
     setImmersiveSystemBars(enabled: boolean): void;
+
+    /**
+     * 当前默认网络的承载类型（鸿蒙版新增，供「仅 Wi-Fi」等计费策略判断）。
+     * 返回 connection.NetBearType 的数值：0 蜂窝、1 Wi-Fi、2 蓝牙、3 以太网、4 VPN；
+     * 无网络返回 -1；无法判断返回 -2。同步方法，可在启动路径上直接调用。
+     * @ HarmonyOS only；Android / iOS 无此方法，调用前须判断平台。
+     */
+    getNetworkBearerType(): number;
 }
 
 export default TurboModuleRegistry.getEnforcing<Spec>('NativeSystem');
