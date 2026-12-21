@@ -41,10 +41,15 @@ function(manual_link_libraries target)
     # 须排在库自带的 generated/ 目录之前才会被优先使用，因此用 BEFORE 把 compat/ 放到搜索路径的最前面。
     # 见 compat/react/renderer/components/react_native_safe_area_context/Props.h
     target_include_directories(rnoh_safe_area BEFORE PRIVATE "${RNOH_APP_DIR}/compat")
-    # react-native-svg 的鸿蒙移植版（15.0.1-8）是针对旧版 RNOH 写的，其自带源码在 RN 0.82 上有多处编译失败
-    # （generated/.../Props.h 中 47 处无效标识符 butter::map；RNSVGImageComponentDescriptor.h 的 adopt 签名；
-    # RNSVGImageShadowNode.h 的 initialStateData 签名；RNSVGPathComponentInstance.h 使用了未引入定义的 Float）。
-    # 该库内部用 #include "..." 引号形式引用这些头文件，引号引用会先在库自己的目录中命中原文件，
+    # react-native-svg 的鸿蒙移植版（15.0.1-8）是针对旧版 RNOH 写的，其自带源码在 RN 0.82 上有多处编译失败。
+    # 修正副本放在 compat/oh_modules/ 下，按 oh_modules 中的相对路径一一对应，每个文件的改动原因见其头部注释：
+    #   - generated/.../react_native_svg/Props.h          47 处无效标识符 butter::map
+    #   - svgImage/RNSVGImageComponentDescriptor.h        adopt 的签名与 RN 0.82 不符
+    #   - svgImage/RNSVGImageShadowNode.h                 initialStateData 的签名与 RN 0.82 不符
+    #   - componentInstances/RNSVGPathComponentInstance.h 使用了未引入定义的 Float
+    #   - componentInstances/RNSVGSvgViewComponentInstance.cpp、RNSVGForeignObjectComponentInstance.cpp
+    #                                                     使用了未引入定义的 NativeNodeApi
+    # 该库内部用 #include "..." 引号形式引用自己的头文件，引号引用会先在库自己的目录中命中原文件，
     # 用头文件搜索路径（如上面的 BEFORE）无法覆盖。因此改为由 CI 在 ohpm install 之后、编译之前，
     # 把 compat/oh_modules/ 下的修正副本直接复制覆盖到 oh_modules 中对应的路径
     # （见 .github/workflows/build-harmony.yml 的「应用三方库源码修正」步骤）。
