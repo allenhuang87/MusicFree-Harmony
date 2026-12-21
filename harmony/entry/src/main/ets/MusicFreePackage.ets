@@ -2,14 +2,18 @@
  * MusicFree 自研的 TurboModule 在 RNOH 上的登记处。
  *
  * 模块的 C++ / ArkTS 接口由 codegen-harmony 依据 src/native/specs 生成（见 codegen/generated），
- * 这里只负责「按名字把 JS 的调用接到具体的 ArkTS 实现」。
+ * 这里负责「按名字把 JS 的调用接到具体的 ArkTS 实现」。
  *
- * 当前登记的实现：
- * - MusicFreeKv（键值存储）、NativeTimer（定时，替代实现）、NativeAudioEngine（音频播放，基于 AVPlayer）、
- *   NativeSystem（退出应用、沉浸式系统栏等 OS 门与动作）、NativeSharedStorage（文件另存 / 路径还原）。
- * 这些模块是启动路径上的强制依赖（JS 侧以 getEnforcing 获取），缺少会使应用启动崩溃。
+ * 两类登记：
+ * - 已实现：MusicFreeKv（键值存储）、NativeTimer（定时）、NativeAudioEngine（音频播放，基于 AVPlayer）、
+ *   NativeSystem（退出应用、沉浸式系统栏、网络类型等 OS 门与动作）、NativeSharedStorage（文件另存 / 路径还原）。
+ * - 存根（鸿蒙版尚未实现，模块存在但功能不可用）：NativeAppWidget、NativeArchive、NativeAudioTags、
+ *   NativeDownloadEngine、NativeFloatingLyric、NativeMediaLibrary、NativeMediaScanner、NativeSessionLyric。
+ *   见 ./turbomodule/UnimplementedStubTurboModules.ts 的说明——只要有 codegen 包装的模块都必须有 ArkTS 实现，
+ *   否则 JS 取模块时 RNOH 会抛出致命错误，应用无法启动。
  *
- * 新增原生模块时：在下方 createTurboModule 中按名字返回实现类，并在 MODULE_NAMES 中登记。
+ * 新增原生模块时：先在 src/native/specs 下写声明（codegen 据此生成 C++ 包装），再在下方 createTurboModule
+ * 中按名字返回实现类，并在 MODULE_NAMES 中登记。
  */
 import { RNOHPackage } from '@rnoh/react-native-openharmony';
 import { TurboModulesFactory } from '@rnoh/react-native-openharmony/ts';
@@ -19,14 +23,32 @@ import { NativeTimerTurboModule } from './turbomodule/NativeTimerTurboModule';
 import { NativeAudioEngineTurboModule } from './turbomodule/NativeAudioEngineTurboModule';
 import { NativeSystemTurboModule } from './turbomodule/NativeSystemTurboModule';
 import { NativeSharedStorageTurboModule } from './turbomodule/NativeSharedStorageTurboModule';
+import {
+  NativeAppWidgetTurboModule,
+  NativeArchiveTurboModule,
+  NativeAudioTagsTurboModule,
+  NativeDownloadEngineTurboModule,
+  NativeFloatingLyricTurboModule,
+  NativeMediaLibraryTurboModule,
+  NativeMediaScannerTurboModule,
+  NativeSessionLyricTurboModule,
+} from './turbomodule/UnimplementedStubTurboModules';
 
-/** 本工程登记的全部 TurboModule 名字 */
+/** 本工程登记的全部 TurboModule 名字（须与 src/native/specs 下的声明一一对应） */
 const MODULE_NAMES: string[] = [
   KvTurboModule.NAME,
   NativeTimerTurboModule.NAME,
   NativeAudioEngineTurboModule.NAME,
   NativeSystemTurboModule.NAME,
   NativeSharedStorageTurboModule.NAME,
+  NativeAppWidgetTurboModule.NAME,
+  NativeArchiveTurboModule.NAME,
+  NativeAudioTagsTurboModule.NAME,
+  NativeDownloadEngineTurboModule.NAME,
+  NativeFloatingLyricTurboModule.NAME,
+  NativeMediaLibraryTurboModule.NAME,
+  NativeMediaScannerTurboModule.NAME,
+  NativeSessionLyricTurboModule.NAME,
 ];
 
 class MusicFreeTurboModulesFactory extends TurboModulesFactory {
@@ -42,6 +64,23 @@ class MusicFreeTurboModulesFactory extends TurboModulesFactory {
         return new NativeSystemTurboModule(this.ctx);
       case NativeSharedStorageTurboModule.NAME:
         return new NativeSharedStorageTurboModule(this.ctx);
+      // —— 以下为存根：鸿蒙版尚未实现 ——
+      case NativeAppWidgetTurboModule.NAME:
+        return new NativeAppWidgetTurboModule(this.ctx);
+      case NativeArchiveTurboModule.NAME:
+        return new NativeArchiveTurboModule(this.ctx);
+      case NativeAudioTagsTurboModule.NAME:
+        return new NativeAudioTagsTurboModule(this.ctx);
+      case NativeDownloadEngineTurboModule.NAME:
+        return new NativeDownloadEngineTurboModule(this.ctx);
+      case NativeFloatingLyricTurboModule.NAME:
+        return new NativeFloatingLyricTurboModule(this.ctx);
+      case NativeMediaLibraryTurboModule.NAME:
+        return new NativeMediaLibraryTurboModule(this.ctx);
+      case NativeMediaScannerTurboModule.NAME:
+        return new NativeMediaScannerTurboModule(this.ctx);
+      case NativeSessionLyricTurboModule.NAME:
+        return new NativeSessionLyricTurboModule(this.ctx);
       default:
         return null;
     }
