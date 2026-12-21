@@ -15,7 +15,7 @@ import { audio } from '@kit.AudioKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 
 /** 由上层关注的事件；全部可选 */
-export export interface PlayerCallbacks {
+export interface PlayerCallbacks {
   /** 自然播完（非 loop 模式下 AVPlayer 进入 completed 状态） */
   onEnded?: () => void;
   /** 缓冲开始 / 结束（出声后数据不足） */
