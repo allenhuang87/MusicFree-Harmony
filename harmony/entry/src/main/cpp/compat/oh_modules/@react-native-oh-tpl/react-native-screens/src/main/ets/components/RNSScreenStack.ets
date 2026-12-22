@@ -152,7 +152,17 @@ export struct RNSScreenStack {
       const insets = await this.safeAreaInsets.getSafeAreaInsets()
       this.topInset = insets.top
     }
-    this.stackController.pushPathByName(this.stack[0].toString(), null)
+    // 修正（鸿蒙版 MusicFree）：上游在此读取 this.stack[0]，但 stack 由 @Watch 回调 onDescriptorChange 填充，
+    // 该回调要等下一个渲染周期才执行；而本方法是 async、中间有 await，执行到这里时 this.stack 仍是初始的空数组，
+    // 于是 pushPathByName 收到 "undefined"，建出一个 tag 为 NaN 的空白页面，整屏没有任何内容。
+    // 这里改为直接取 descriptor 中已有的子节点（上面刚读取到），并同步更新 stack，保证首个页面能被正确推入。
+    const initialChildren = this.descriptor?.childrenTags ?? [];
+    if (this.stack.length === 0 && initialChildren.length > 0) {
+      this.stack = [...initialChildren];
+    }
+    if (this.stack.length > 0) {
+      this.stackController.pushPathByName(this.stack[0].toString(), null)
+    }
   }
 
   private screenPropsChange(replaceAnimation: string, presentation: string) {
@@ -226,9 +236,12 @@ export struct RNSScreenStack {
       timeout: 2000, // The limit duration of the transition animation
       transition: (transitionProxy: NavigationTransitionProxy) => {
         if (!from.navDestinationId || !to.navDestinationId) {
+          // 修正（鸿蒙版 MusicFree）：ArkUI 要求自定义转场必须调用 finishTransition()，否则页面会一直停在
+          // 「转场进行中」——生命周期回调照常触发（onShown）、可见比例也是 1，但内容永远不会被合成到屏幕上，
+          // 表现为整屏空白。首页显示时 from 为空（没有 navDestinationId），上游在这里直接返回，没有结束转场。
+          transitionProxy.finishTransition();
           return;
         }
-
         // Obtain the corresponding transition animation callback from the customTransitionCoordinator class based on the sequence of subpages.
         let fromParam: AnimateCallback = this.customTransitionCoordinator.getAnimateParam(from.navDestinationId);
         let toParam: AnimateCallback = this.customTransitionCoordinator.getAnimateParam(to.navDestinationId);
