@@ -10,7 +10,16 @@
         "targetSdkVersion": "6.0.0(20)",
         "runtimeOS": "HarmonyOS",
         "buildOption": {
-          "nativeCompiler": "BiSheng"
+          "nativeCompiler": "BiSheng",
+          // 同时编译真机（arm64-v8a）与模拟器（x86_64）两种架构。
+          // 不声明时由 DevEco 按当前连接的设备决定编译哪些架构：只在真机上调试过的话，产物里就没有
+          // x86_64 的原生库，装到模拟器上会因找不到 librnoh_app.so 而启动即退出。
+          "externalNativeOptions": {
+            "abiFilters": [
+              "arm64-v8a",
+              "x86_64"
+            ]
+          }
         }
       }
     ],
