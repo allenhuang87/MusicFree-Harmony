@@ -22,9 +22,14 @@ while IFS= read -r -d '' f; do
     echo "请核对 $src 下的修正文件是否仍然需要。" >&2
     exit 1
   fi
+  # 内容相同则不复制：无条件覆盖会刷新修正文件的时间戳，其中 7 个是 C++ 源码，
+  # 会让 CMake 认为原生代码有变而重新编译 svg / safe-area 等库（一次十几分钟）。
+  if cmp -s "$f" "$dest"; then
+    continue
+  fi
   cp "$f" "$dest"
   echo "已应用：$rel"
   count=$((count + 1))
 done < <(find "$src" -type f -print0)
 
-echo "共应用 $count 个修正文件。"
+echo "共应用 $count 个修正文件（内容有变化的才复制）。"
