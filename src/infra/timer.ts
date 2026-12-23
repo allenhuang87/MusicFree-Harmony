@@ -1,3 +1,5 @@
+import { NativeEventEmitter } from 'react-native';
+
 import NativeTimer from '@/native/specs/NativeTimer';
 
 /** delay 选项 */
@@ -19,7 +21,36 @@ function abortError(): Error {
 let nextId = 1;
 const resolvers = new Map<number, () => void>();
 
-NativeTimer.onTimerFire(({ id }) => {
+/*
+ * 订阅定时到点事件。
+ *
+ * 上游按 React Native Codegen 的约定写：NativeTimer.onTimerFire(cb)。RNOH 0.82 的 ArkTS TurboModule
+ * 不支持这套机制——鸿蒙上 NativeTimer.onTimerFire 是 undefined，直接调用会在模块加载时抛出
+ * TypeError: undefined is not a function（实测：从本地文件安装插件，选中文件后即出现该报错）。
+ * 与音频引擎（native/audioEngine.ts 的 subscribe）相同的处理：优先用 Codegen 的事件属性，
+ * 缺失时回退到 NativeEventEmitter，事件名去掉 on 前缀（原生侧 emitDeviceEvent('timerFire')）。
+ */
+function subscribeTimerFire(cb: (event: { id: number }) => void): void {
+    const codegenEmitter = NativeTimer.onTimerFire as
+        | ((listener: (event: { id: number }) => void) => unknown)
+        | undefined;
+    if (typeof codegenEmitter === 'function') {
+        const subscription = codegenEmitter(cb) as
+            | { remove: () => void }
+            | undefined;
+        // 订阅常驻，不持有退订句柄；取出返回值只为保持与 Codegen 用法一致
+        void subscription;
+        return;
+    }
+    const NativeWithListeners = NativeTimer as unknown as {
+        addListener: (eventName: string) => void;
+        removeListeners: (count: number) => void;
+    };
+    const emitter = new NativeEventEmitter(NativeWithListeners);
+    emitter.addListener('timerFire', cb);
+}
+
+subscribeTimerFire(({ id }) => {
     const resolve = resolvers.get(id);
     if (resolve) {
         resolvers.delete(id);

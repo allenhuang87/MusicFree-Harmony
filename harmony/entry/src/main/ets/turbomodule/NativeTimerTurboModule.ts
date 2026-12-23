@@ -41,6 +41,17 @@ export class NativeTimerTurboModule extends TurboModule {
     }
   }
 
+  /**
+   * 事件订阅的登记口。RNOH 0.82 的 ArkTS TurboModule 不支持 Codegen 的事件属性写法
+   * （JS 侧 NativeTimer.onTimerFire 为 undefined），JS 侧回退到 NativeEventEmitter，
+   * 它订阅 / 退订时会调用这两个方法。事件由 emitDeviceEvent 直接派发，这里无需登记。
+   */
+  addListener(_eventName: string): void {
+  }
+
+  removeListeners(_count: number): void {
+  }
+
   __onDestroy__() {
     super.__onDestroy__();
     this.timers.forEach(handle => clearTimeout(handle));
