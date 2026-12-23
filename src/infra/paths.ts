@@ -10,8 +10,8 @@
 import {
     DocumentDirectoryPath,
     ExternalDirectoryPath,
+    TemporaryDirectoryPath,
 } from '@dr.pogodin/react-native-fs';
-import { NativeModules } from 'react-native';
 import { createMMKV } from 'react-native-mmkv';
 
 import { os } from '@/infra/device';
@@ -37,14 +37,20 @@ function canStoreIn(dir: string | null | undefined): dir is string {
 
 /**
  * 鸿蒙的持久文件目录。
- * react-native-fs 鸿蒙移植版未导出 DocumentDirectoryPath，但原生常量里有 FileSandBoxPath（= 文件目录）。
+ *
+ * 早期版本的 react-native-fs 鸿蒙移植版不导出 DocumentDirectoryPath，需从 NativeModules.RNFSManager
+ * 的常量里取 FileSandBoxPath。当前使用的移植版（2.20.0-0.1.14）已导出 DocumentDirectoryPath
+ * （= 原生 getConstants().FileSandBoxPath），且原生模块改由 TurboModuleRegistry 获取，
+ * NativeModules.RNFSManager 在鸿蒙上是 undefined——沿用旧写法会得到空路径。
+ * 空路径曾导致插件目录变成 /plugins（系统根目录），建目录失败，安装插件报「无效的插件文件」。
+ *
  * 读不到时退到临时目录——能启动，但下载与歌词可能被系统清理
  */
 function harmonyFilesDir(): string | undefined {
-    const manager = NativeModules.RNFSManager as
-        | { FileSandBoxPath?: string; TemporaryDirectoryPath?: string }
-        | undefined;
-    return manager?.FileSandBoxPath ?? manager?.TemporaryDirectoryPath;
+    return (
+        (DocumentDirectoryPath || undefined) ??
+        (TemporaryDirectoryPath || undefined)
+    );
 }
 
 /**
