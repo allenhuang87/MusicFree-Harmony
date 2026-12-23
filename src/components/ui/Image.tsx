@@ -69,6 +69,20 @@ const styles = StyleSheet.create({
     fill: StyleSheet.absoluteFill,
 });
 
+/**
+ * 把图片地址统一整理成对象形式 { uri }。
+ *
+ * 鸿蒙版的 Image 组件只接受对象形式的网络地址：传入纯字符串时，地址在交给原生之前就会变成空对象
+ * （原生侧收到 [{}]），系统图片组件随之报「参数错误」，图片不显示，且没有任何提示。
+ * 安卓 / iOS 上字符串可以正常使用，所以这个问题只在鸿蒙上出现。
+ */
+function normalizeSource(source: ImageSource): { uri: string } | number {
+    if (typeof source === 'string') {
+        return { uri: source };
+    }
+    return source;
+}
+
 /** 图片图元 */
 export function Image({
     source,
@@ -122,7 +136,7 @@ export function Image({
                 />
             ) : null}
             <Animated.Image
-                source={source as never}
+                source={normalizeSource(source)}
                 style={[styles.fill, { opacity: fade }]}
                 resizeMode={RESIZE_MODE[contentFit]}
                 blurRadius={blurRadius}
