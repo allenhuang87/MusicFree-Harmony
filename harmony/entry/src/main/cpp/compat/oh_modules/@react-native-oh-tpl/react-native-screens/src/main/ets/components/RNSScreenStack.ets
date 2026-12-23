@@ -83,13 +83,14 @@ export struct RNSScreenStack {
       this.stackController.popToIndex(differentElementIndex === -1 ? newChildren.length - 1 : differentElementIndex - 1)
     }
 
-    // 修正（鸿蒙版 MusicFree）：转场过程中，框架上报的页面名单会在「完整」与「少了最底层若干页」之间来回变化
-    //（例如 [374, 554, 1458] → [554, 1458] → [374, 554]），而栈顶各页的先后顺序始终不变。
-    // 上游的比较从第一项开始，第一项对不上就走下面的 clear() 分支：清空整个页面栈再逐页重建。
-    // 页面被销毁到重建完成之间，屏幕上没有任何内容，表现为转场闪白。
-    // 这种变化不代表页面顺序真的变了：系统的导航栈只能从顶部增减页面，底层页面始终留在原位。
-    // 所以这里以原生页面栈的实际内容为准，判断「新名单里的页面是否都已在原生栈中，且先后顺序与原生栈一致」。
-    // 一致，说明只是底层页面时有时无，不改动原生页面栈；否则（出现了新页面，或页面顺序真的变了）继续走上游的逻辑。
+    // 修正（鸿蒙版 MusicFree）：进入层级较深的页面时，React Navigation 会暂时卸载离当前页较远的页面
+    //（例如栈底的首页），框架上报的页面名单随之少掉这些页面（如 [374, 554, 1458] → [554, 1458]），
+    // 返回时它们又被重新挂载，名单恢复（→ [374, 554]）。
+    // 上游的比较从名单第一项开始，第一项对不上就执行下面的 clear()：清空整个页面栈再逐页重建。
+    // 重建期间屏幕上没有内容，表现为转场闪白。
+    // 这里改为：名单中的页面都已在原生栈中、且顺序一致时，只移除原生栈里「名单中没有」的页面
+    //（即已被卸载的页面），不清空、不重建其余页面，因此不会出现空白。
+    // 其余情况（出现了新页面，或页面顺序真的变了）继续走上游的逻辑。
     if (differentElementIndex === 0 && newChildren.length > 0) {
       const nativeStack: string[] = this.stackController.getAllPathName();
       let unchangedOrder = true;
@@ -103,9 +104,20 @@ export struct RNSScreenStack {
         previousPosition = position;
       }
       if (unchangedOrder) {
-        // 原生页面栈无需改动。同时通知调用方不要记住这份名单，否则之后名单恢复完整时，
-        // 会被误判成页面顺序变了，再次触发重建。
-        return true;
+        // 只移除原生栈里「名单中没有」的页面——它们对应的界面节点已被销毁（例如被暂时卸载的首页）。
+        // 若保留，返回时系统会显示一个内容为空的页面外壳，且不会自行恢复。
+        // 移除后原生栈与名单一致；之后名单恢复完整时，恢复出来的页面会由上游逻辑重新加入。
+        // 自下而上收集要移除的位置，移除时从大到小，避免前面的移除改变后面的位置。
+        const indexesToRemove: number[] = [];
+        for (let index = 0; index < nativeStack.length; index++) {
+          if (!newChildren.some(tag => tag.toString() === nativeStack[index])) {
+            indexesToRemove.push(index);
+          }
+        }
+        if (indexesToRemove.length > 0) {
+          this.stackController.removeByIndexes(indexesToRemove.sort((a, b) => b - a));
+        }
+        return false;
       }
     }
 
