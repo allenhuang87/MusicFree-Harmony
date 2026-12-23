@@ -57,12 +57,12 @@ export struct RNSScreenStack {
   @State isReset: boolean = false;
   @State isResetAnimationPush: boolean = true;
 
-  updateStack(newChildren: number[]) {
+  updateStack(newChildren: number[]): boolean {
     if (!newChildren || this.stack.length === 0) {
       for (let i = 0; i < newChildren.length; i++) {
         this.stackController.pushPathByName(newChildren[i].toString(), null)
       }
-      return;
+      return false;
     }
 
     const differentElementIndex =
@@ -76,11 +76,37 @@ export struct RNSScreenStack {
 
     if (newChildren.length === this.stack.length && differentElementIndex === newChildren.length - 1) {
       this.stackController.replacePathByName(newChildren[differentElementIndex].toString(), null);
-      return;
+      return false;
     }
 
     if (newChildren.length !== -1 && differentElementIndex === -1 && JSON.stringify(newChildren) === JSON.stringify(this.stack.slice(0, newChildren.length))) {
       this.stackController.popToIndex(differentElementIndex === -1 ? newChildren.length - 1 : differentElementIndex - 1)
+    }
+
+    // 修正（鸿蒙版 MusicFree）：转场过程中，框架上报的页面名单会在「完整」与「少了最底层若干页」之间来回变化
+    //（例如 [374, 554, 1458] → [554, 1458] → [374, 554]），而栈顶各页的先后顺序始终不变。
+    // 上游的比较从第一项开始，第一项对不上就走下面的 clear() 分支：清空整个页面栈再逐页重建。
+    // 页面被销毁到重建完成之间，屏幕上没有任何内容，表现为转场闪白。
+    // 这种变化不代表页面顺序真的变了：系统的导航栈只能从顶部增减页面，底层页面始终留在原位。
+    // 所以这里以原生页面栈的实际内容为准，判断「新名单里的页面是否都已在原生栈中，且先后顺序与原生栈一致」。
+    // 一致，说明只是底层页面时有时无，不改动原生页面栈；否则（出现了新页面，或页面顺序真的变了）继续走上游的逻辑。
+    if (differentElementIndex === 0 && newChildren.length > 0) {
+      const nativeStack: string[] = this.stackController.getAllPathName();
+      let unchangedOrder = true;
+      let previousPosition = -1;
+      for (const tag of newChildren) {
+        const position = nativeStack.indexOf(tag.toString());
+        if (position === -1 || position <= previousPosition) {
+          unchangedOrder = false;
+          break;
+        }
+        previousPosition = position;
+      }
+      if (unchangedOrder) {
+        // 原生页面栈无需改动。同时通知调用方不要记住这份名单，否则之后名单恢复完整时，
+        // 会被误判成页面顺序变了，再次触发重建。
+        return true;
+      }
     }
 
     if(differentElementIndex === 0){
@@ -90,7 +116,7 @@ export struct RNSScreenStack {
         this.stackController.pushPathByName(newChildren[i].toString(), null)
       }
       this.isReset = true;
-      return;
+      return false;
     }
 
     if (differentElementIndex !== -1) {
@@ -114,12 +140,16 @@ export struct RNSScreenStack {
         }
       }
     }
+    return false;
   }
 
   onDescriptorChange() {
     const newChildren = this.descriptor.childrenTags;
-    this.updateStack(newChildren)
-    this.stack = [...newChildren]
+    // 修正（鸿蒙版 MusicFree）：updateStack 返回 true 表示原生页面栈无需改动（名单只是少报了底层页面）。
+    // 这种情况下不记住新名单，保持之前完整的那份；否则之后名单恢复完整时会被误判成页面顺序变了。
+    if (!this.updateStack(newChildren)) {
+      this.stack = [...newChildren]
+    }
   }
 
   async aboutToAppear() {
