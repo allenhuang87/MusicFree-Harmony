@@ -8,9 +8,14 @@ import { createElement } from 'react';
 import { AppRegistry } from 'react-native';
 
 import { bootstrap } from '@/app/bootstrap';
+import { installGestureHandlerShims } from '@/infra/gestureHandler';
 
 import App from './App';
 import { StartupFailure } from './src/app/StartupFailure';
+
+// 鸿蒙版：手势库 GestureDetector 依赖一个鸿蒙渲染器不安装的全局函数，缺失时整个应用会进入错误兜底页。
+// 须早于首个手势组件渲染；原因与细节见 src/infra/gestureHandler
+installGestureHandlerShims();
 
 // 注册到原生侧的应用名。上游从 app.json 读取；鸿蒙版不使用 Expo，故直接写在此处。
 // 必须与原生侧创建 RN 实例时的 appKey 一致（见 harmony/entry/src/main/ets/pages/Index.ets）。
