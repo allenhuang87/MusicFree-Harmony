@@ -37,9 +37,23 @@ export class AudioPlayerSlot {
   /** 每次加载 / 停止 / 播放状态变化时递增，用于丢弃迟到的回调 */
   private generation = 0;
   private callbacks: PlayerCallbacks = {};
+  /** 日志出口，由引擎注入；未注入时不输出。播放异常时先看这里记录的状态迁移 */
+  private log: ((message: string) => void) | null = null;
 
   /** 已缓冲到的位置（毫秒） */
   bufferedMs = 0;
+
+  /** 注入日志出口 */
+  setLogger(log: (message: string) => void): void {
+    this.log = log;
+  }
+
+  private trace(message: string): void {
+    if (this.log !== null) {
+      this.log(message);
+    }
+  }
+
   /** 当前播放器状态（供上层在编排前判断） */
   get state(): media.AVPlayerState | null {
     return this.player?.state ?? null;
@@ -64,6 +78,11 @@ export class AudioPlayerSlot {
     }
     this.player = await media.createAVPlayer();
     const player = this.player;
+    this.trace(`[AudioPlayer] player created, state=${player.state}`);
+    // 记录每一次状态迁移：AVPlayer 是状态机，卡住或失败时从这里能看出停在了哪个状态
+    player.on('stateChange', (state: media.AVPlayerState): void => {
+      this.trace(`[AudioPlayer] state -> ${state}`);
+    });
     player.on('bufferingUpdate', (type: media.BufferingInfoType, value: number): void => {
       // CACHED_DURATION：已缓存媒体的时长（毫秒），对应 JS 侧的 buffered（秒）
       if (type === media.BufferingInfoType.CACHED_DURATION) {
@@ -89,6 +108,7 @@ export class AudioPlayerSlot {
       }
     });
     player.on('error', (err: BusinessError): void => {
+      this.trace(`[AudioPlayer] error event code=${err.code} message=${err.message}`);
       if (this.callbacks.onError !== undefined) {
         this.callbacks.onError(`AVPlayer 错误 ${err.code}: ${err.message}`);
       }
@@ -114,24 +134,35 @@ export class AudioPlayerSlot {
     const generation = ++this.generation;
     this.ready = false;
     this.bufferedMs = 0;
+    this.trace(`[AudioPlayer] load gen=${generation} state=${player.state} headers=${request.headers ? Object.keys(request.headers).join('|') : '(none)'} url=${request.url.slice(0, 110)}`);
 
     // 已有音源时先重置回 idle（reset 只能在 initialized 之后的状态调用）
     if (player.state !== 'idle') {
       await this.waitStateAfter(player, 'reset', 'idle', generation);
     }
 
+    // 设置音源后播放器不会立刻离开 idle：它要先完成对地址的解析，才会进入 initialized。
+    // prepare() 只能在 initialized（或 stopped）状态下调用；不等待就调用会被拒绝
+    // （错误 5400102：The current state is idle）。这一步必须等，不能紧接着调用 prepare。
     if (request.headers && Object.keys(request.headers).length > 0) {
       const source = media.createMediaSourceWithUrl(request.url, request.headers);
       await player.setMediaSource(source);
     } else {
       player.url = request.url;
     }
+    this.trace(`[AudioPlayer] source set, state=${player.state}; waiting for initialized`);
+    if (player.state === 'idle') {
+      await this.waitStateAfter(player, 'none', 'initialized', generation);
+    }
+    this.trace(`[AudioPlayer] state=${player.state}; preparing`);
     await this.waitStateAfter(player, 'prepare', 'prepared', generation);
     this.ready = true;
+    this.trace(`[AudioPlayer] prepared, duration=${player.duration}`);
   }
 
   /** 从当前位置开始播放。 */
   async play(): Promise<void> {
+    this.trace(`[AudioPlayer] play() called, ready=${this.ready} state=${this.player?.state ?? 'null'}`);
     const player = this.ensureReady();
     if (player.state === 'playing') {
       return;
@@ -229,12 +260,12 @@ export class AudioPlayerSlot {
   }
 
   /**
-   * 执行一个会触发状态迁移的操作，并等待播放器到达目标状态。
+   * 执行一个会触发状态迁移的操作（或不执行操作，仅等待），并等待播放器到达目标状态。
    * @param generation 发起本次操作时的代号；stop / 新 load 会使其失效，用于丢弃迟到的回调
    */
   private waitStateAfter(
     player: media.AVPlayer,
-    action: 'reset' | 'prepare',
+    action: 'reset' | 'prepare' | 'none',
     target: media.AVPlayerState,
     generation: number,
   ): Promise<void> {
@@ -243,6 +274,7 @@ export class AudioPlayerSlot {
         player.off('stateChange', onStateChange);
       };
       const fail = (message: string): void => {
+        this.trace(`[AudioPlayer] waitStateAfter(${action} -> ${target}) FAILED: ${message}`);
         cleanup();
         reject(new Error(message));
       };
@@ -259,6 +291,10 @@ export class AudioPlayerSlot {
         }
       };
       player.on('stateChange', onStateChange);
+      if (action === 'none') {
+        // 只等待，不触发任何操作（例如设置地址后等待进入 initialized）
+        return;
+      }
       const handleError = (e: BusinessError): void =>
         fail(`AVPlayer 错误 ${e.code}: ${e.message}`);
       if (action === 'prepare') {

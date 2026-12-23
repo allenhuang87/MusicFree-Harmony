@@ -128,6 +128,17 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
 
   constructor(ctx: TurboModuleContext) {
     super(ctx);
+    // 把两个槽的诊断日志接到引擎的 logger 上（标签区分当前曲目与预载的下一首）
+    this.current.player.setLogger((message: string): void => {
+      this.ctx.logger.info(`[current] ${message}`);
+    });
+    this.next.player.setLogger((message: string): void => {
+      this.ctx.logger.info(`[next] ${message}`);
+    });
+  }
+
+  private trace(message: string): void {
+    this.ctx.logger.info(`[AudioEngine] engine: ${message}`);
   }
 
   getEngineVersion(): string {
@@ -135,6 +146,7 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
   }
 
   async setup(options: SetupOptions): Promise<void> {
+    this.trace(`setup cacheEnabled=${options.cacheEnabled} progressIntervalMs=${options.progressIntervalMs}`);
     this.options.cacheEnabled = options.cacheEnabled;
     this.options.maxCacheBytes = options.maxCacheBytes;
     this.options.progressIntervalMs = Math.max(50, options.progressIntervalMs);
@@ -142,6 +154,7 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
     await Promise.all([this.current.player.create(), this.next.player.create()]);
     this.bindSlotCallbacks(this.current, true);
     this.bindSlotCallbacks(this.next, false);
+    this.trace('setup done');
   }
 
   // —— 事件订阅（RNOH 约定：原生提供 addListener / removeListeners，JS 用 NativeEventEmitter 订阅）——
@@ -170,14 +183,17 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
     clearTimeout(pending.timer);
     this.pendingResolves.delete(requestId);
     if (source === null || typeof source.url !== 'string' || source.url.length === 0) {
+      this.trace(`provideSource(${requestId}) rejected: no usable url`);
       pending.reject(new EngineError('E_RESOLVE', '音源解析失败'));
       return;
     }
+    this.trace(`provideSource(${requestId}) ok, headers=${source.headers ? Object.keys(source.headers).join('|') : '(none)'}`);
     pending.resolve(source);
   }
 
   setAudio(item: AudioItem, autoPlay: boolean, next: AudioItem | null, keepIntent: boolean): Promise<void> {
     return this.enqueue(async () => {
+      this.trace(`setAudio platform=${item.platform} id=${item.id} autoPlay=${autoPlay} keepIntent=${keepIntent} state=${this.state}`);
       if (this.state === 'stopped') {
         // 停止态由 JS 先恢复（resume 会重新 setAudio）；keepIntent 的重建在此不生效
         throw new EngineError('E_STOPPED', '引擎处于停止状态');
@@ -387,6 +403,7 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
     } catch (e) {
       const code = e instanceof EngineError ? e.code : 'E_SOURCE';
       const message = e instanceof Error ? e.message : String(e);
+      this.trace(`loadSlot(${slotName}) FAILED code=${code} message=${message}`);
       this.emitError(slot, slotName, code === 'E_CANCELLED' ? 'E_UNKNOWN' : code, message);
       slot.clear();
       throw e;
@@ -397,8 +414,10 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
   private resolveSource(item: AudioItem): Promise<AudioSource> {
     return new Promise<AudioSource>((resolve, reject) => {
       const requestId = this.nextRequestId++;
+      this.trace(`resolveSource(${requestId}) emitted, waiting for provideSource`);
       const timer = setTimeout(() => {
         this.pendingResolves.delete(requestId);
+        this.trace(`resolveSource(${requestId}) TIMED OUT after ${RESOLVE_TIMEOUT_MS}ms`);
         reject(new EngineError('E_RESOLVE', '音源解析超时'));
       }, RESOLVE_TIMEOUT_MS);
       this.pendingResolves.set(requestId, { timer, reject, resolve });
