@@ -23,6 +23,9 @@
 import { TurboModule, type TurboModuleContext } from '@rnoh/react-native-openharmony/ts';
 import type { NativeAudioEngine } from '../codegen/generated/turboModules/NativeAudioEngine';
 import { AudioPlayerSlot, type PlayerCallbacks } from './audio/AudioPlayerSlot';
+import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
+import { wantAgent } from '@kit.AbilityKit';
+import { avSession } from '@kit.AVSessionKit';
 
 type Spec = NativeAudioEngine.Spec;
 type AudioItem = NativeAudioEngine.AudioItem;
@@ -44,6 +47,33 @@ const INTERRUPT_HINT_PAUSE = 2;
 const INTERRUPT_HINT_STOP = 3;
 const INTERRUPT_HINT_DUCK = 4;
 const INTERRUPT_HINT_UNDUCK = 5;
+
+/**
+ * 长时任务类型「音频播放」，即 backgroundTaskManager.BackgroundMode.AUDIO_PLAYBACK。
+ * 取数值而不引入枚举，与上面 InterruptHint 的写法保持一致。
+ * module.json5 的 backgroundModes 已声明 audioPlayback；播放时还须申请长时任务，
+ * 否则应用退到后台（如锁屏）即被系统冻结，播放随之暂停。
+ */
+const BACKGROUND_MODE_AUDIO_PLAYBACK = 2;
+
+/**
+ * wantAgent.OperationType.START_ABILITY 与 WantAgentFlags.ONE_TIME_FLAG / UPDATE_PRESENT_FLAG。
+ * 取数值（按 SDK 声明中的枚举顺序核对：START_ABILITY = 1；ONE_TIME_FLAG = 0，UPDATE_PRESENT_FLAG = 3）：长时任务要求传入 WantAgent，用于点击通知时回到应用。
+ */
+const WANT_AGENT_START_ABILITY = 1;
+const WANT_AGENT_FLAG_ONE_TIME = 0;
+const WANT_AGENT_FLAG_UPDATE_PRESENT = 3;
+/** 申请 WantAgent 用的请求码；应用内只此一处，取固定值即可 */
+const WANT_AGENT_REQUEST_CODE = 0;
+
+/**
+ * 媒体会话类型「音频」，即 avSession.AVSessionType 中的 'audio'。
+ * 后台播放除了长时任务，还要求应用持有已激活的 AVSession：
+ * 否则应用退到后台后，音频服务会按后台限制规则把音频流静音并暂停播放器。
+ */
+const AV_SESSION_TYPE_AUDIO = 'audio';
+/** 媒体会话的标签，仅用于系统侧识别，不向用户显示 */
+const AV_SESSION_TAG = 'MusicFree';
 
 /** 带错误码的拒绝：RNOH 会把 Error.code 原样传给 JS（见 ArkTSTurboModule.cpp），JS 侧据此判断 E_STOPPED 等 */
 class EngineError extends Error {
@@ -111,6 +141,12 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
   private state: PlaybackState = 'idle';
   /** 播放意图：停止态恒为 false */
   private playWhenReady = false;
+  /** 是否持有音频播放的长时任务（申请成功后置位，释放后清除；用于避免重复申请 / 重复释放） */
+  private backgroundTaskHeld = false;
+  /** 当前持有的媒体会话；未创建或已销毁时为 null */
+  private avSession: avSession.AVSession | null = null;
+  /** 媒体会话的创建 / 激活 / 停用是否正在进行，避免状态快速切换时重复发起 */
+  private avSessionBusy = false;
   private rate = 1;
   private volume = 1;
 
@@ -441,7 +477,111 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
     if (state === 'stopped' || state === 'idle') {
       this.playWhenReady = false;
     }
+    this.syncBackgroundTask();
     this.ctx.rnInstance.emitDeviceEvent('stateChange', { state });
+  }
+
+  /**
+   * 让媒体会话与长时任务跟播放状态保持一致：进入 playing 时激活会话并申请长时任务，
+   * 离开 playing 且不再处于加载 / 缓冲时释放长时任务并停用会话。
+   *
+   * loading 与 buffering 期间（切歌、重新解析音源）继续持有任务：这类状态通常只是过渡，
+   * 反复申请、释放既没有必要，也容易被系统判定为异常使用。
+   * 失败只记录日志，不影响播放本身。
+   */
+  private syncBackgroundTask(): void {
+    const shouldHold = this.state === 'playing';
+    const isTransient = this.state === 'loading' || this.state === 'buffering';
+    if (shouldHold) {
+      void this.acquireBackgroundTask();
+    } else if (!isTransient) {
+      void this.releaseBackgroundTask();
+    }
+  }
+
+  /**
+   * 确保媒体会话存在并处于激活状态。整次播放期间复用同一个会话；
+   * 创建与激活串行执行，避免状态快速切换时重复创建。失败只记录日志，不影响播放本身。
+   */
+  private async ensureAvSessionActive(): Promise<void> {
+    if (this.avSession !== null || this.avSessionBusy) {
+      return;
+    }
+    this.avSessionBusy = true;
+    try {
+      const session = await avSession.createAVSession(
+        this.ctx.uiAbilityContext,
+        AV_SESSION_TAG,
+        AV_SESSION_TYPE_AUDIO,
+      );
+      await session.activate();
+      this.avSession = session;
+      this.trace('avsession activated');
+    } catch (e) {
+      this.trace(`avsession activate failed: ${(e as Error).message ?? String(e)}`);
+    } finally {
+      this.avSessionBusy = false;
+    }
+  }
+
+  /** 停用媒体会话（保留会话对象，下次播放时重新激活）。失败只记录日志。 */
+  private async deactivateAvSession(): Promise<void> {
+    const session = this.avSession;
+    if (session === null) {
+      return;
+    }
+    try {
+      await session.deactivate();
+      this.trace('avsession deactivated');
+    } catch (e) {
+      this.trace(`avsession deactivate failed: ${(e as Error).message ?? String(e)}`);
+    }
+  }
+
+  private async acquireBackgroundTask(): Promise<void> {
+    if (this.backgroundTaskHeld) {
+      return;
+    }
+    this.backgroundTaskHeld = true;
+    try {
+      // 先让媒体会话就位，再申请长时任务：系统按「长时任务 + 已激活的媒体会话」判断后台应用能否继续播放
+      await this.ensureAvSessionActive();
+      const context = this.ctx.uiAbilityContext;
+      // 指向本应用入口 Ability 的 Want：bundleName 与 abilityName 取自应用自身的上下文，不写死
+      const agentInfo: wantAgent.WantAgentInfo = {
+        wants: [{
+          bundleName: context.abilityInfo.bundleName,
+          abilityName: context.abilityInfo.name,
+        }],
+        operationType: WANT_AGENT_START_ABILITY as wantAgent.OperationType,
+        requestCode: WANT_AGENT_REQUEST_CODE,
+        wantAgentFlags: [WANT_AGENT_FLAG_ONE_TIME as wantAgent.WantAgentFlags, WANT_AGENT_FLAG_UPDATE_PRESENT as wantAgent.WantAgentFlags],
+      };
+      const agent = await wantAgent.getWantAgent(agentInfo);
+      await backgroundTaskManager.startBackgroundRunning(
+        context,
+        BACKGROUND_MODE_AUDIO_PLAYBACK,
+        agent,
+      );
+      this.trace('background task acquired (audio playback)');
+    } catch (e) {
+      this.backgroundTaskHeld = false;
+      this.trace(`background task acquire failed: ${(e as Error).message ?? String(e)}`);
+    }
+  }
+
+  private async releaseBackgroundTask(): Promise<void> {
+    if (!this.backgroundTaskHeld) {
+      return;
+    }
+    this.backgroundTaskHeld = false;
+    try {
+      await backgroundTaskManager.stopBackgroundRunning(this.ctx.uiAbilityContext);
+      this.trace('background task released');
+      await this.deactivateAvSession();
+    } catch (e) {
+      this.trace(`background task release failed: ${(e as Error).message ?? String(e)}`);
+    }
   }
 
   private emitStarted(slot: Slot): void {
