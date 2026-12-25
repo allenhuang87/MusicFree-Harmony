@@ -33,6 +33,12 @@ function fromResult(status: string): StorageAccessStatus {
 
 /** 查读存储访问：R+ 判全文件访问 / ≤10 查 READ_EXTERNAL_STORAGE。注意 Android check 不产 blocked（那是 request 后才知） */
 export async function checkStorageReadAccess(): Promise<StorageAccessStatus> {
+    if (os === 'harmony') {
+        // 鸿蒙没有对应的运行时权限。本地曲库里的文件都在应用自己的文件目录下（下载目录在这里），
+        // 应用对它本来就有读权，不需要申请任何权限。设备上其余目录的扫描在鸿蒙上尚未提供，
+        // 因此这里不再区分「能读哪些目录」——页面只展示曲库中已有的文件
+        return 'granted';
+    }
     if (!isAndroid) return 'denied'; // 本地存储扫描仅 Android
     if (usesAllFilesAccess) {
         return (await systemGates.isAllFilesAccessGranted())
@@ -48,6 +54,7 @@ export async function checkStorageReadAccess(): Promise<StorageAccessStatus> {
  * ≤10 弹标准运行时权限窗 → 同步返回结果（可能 blocked）
  */
 export async function requestStorageReadAccess(): Promise<StorageAccessStatus> {
+    if (os === 'harmony') return checkStorageReadAccess(); // 无权限可申请，与查询结果一致
     if (!isAndroid) return 'denied';
     if (usesAllFilesAccess) {
         if (await systemGates.isAllFilesAccessGranted()) return 'granted';

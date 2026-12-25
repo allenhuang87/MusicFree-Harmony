@@ -6,6 +6,7 @@ import {
     useLocalMusicList,
     useScanStatus,
 } from '@/core/localMusic';
+import { os } from '@/infra/device';
 import { useT } from '@/i18n';
 import { showActionSheetPanel } from '@/widgets/overlays/ActionSheetPanel';
 import { showConfirmDialog } from '@/widgets/overlays/ConfirmDialog';
@@ -43,12 +44,17 @@ export function useLibraryOverflowMenu(): { onPress: () => void } | undefined {
     const openMenu = useCallback(() => {
         showActionSheetPanel({
             items: [
-                {
-                    icon: 'refresh-cw',
-                    label: t('localMusic.scan.rescan'),
-                    // 置重扫请求 → 扫描控制台重扫态（不立即扫描，用户在控制台确认范围后再开始）
-                    onPress: () => setRescanRequested(true),
-                },
+                // 鸿蒙不能扫描设备上其余目录的音乐，「重新扫描」进到控制台后「开始扫描」没有反应，故不提供
+                ...(os === 'harmony'
+                    ? []
+                    : [
+                          {
+                              icon: 'refresh-cw' as const,
+                              label: t('localMusic.scan.rescan'),
+                              // 置重扫请求 → 扫描控制台重扫态（不立即扫描，用户在控制台确认范围后再开始）
+                              onPress: () => setRescanRequested(true),
+                          },
+                      ]),
                 {
                     icon: 'trash-2',
                     label: t('localMusic.menu.clearLibrary'),

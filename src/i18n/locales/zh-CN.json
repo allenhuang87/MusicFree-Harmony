@@ -931,6 +931,12 @@
             "rescanCurrent": { "other": "当前 {count} 首" },
             "a11y": { "start": "开始扫描设备中的音乐" }
         },
+        "downloadOnly": {
+            "title": "还没有本地音乐",
+            "description": "下载的歌曲会保存到这里，之后可以离线播放。",
+            "goSearch": "去找歌",
+            "a11y": { "goSearch": "去搜索并下载歌曲" }
+        },
         "scan": {
             "enumerating": "正在获取文件列表…",
             "scanningTitle": "正在扫描音乐",

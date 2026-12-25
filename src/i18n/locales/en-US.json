@@ -974,6 +974,12 @@
             },
             "a11y": { "start": "Start scanning this device for music" }
         },
+        "downloadOnly": {
+            "title": "No local music yet",
+            "description": "Songs you download are saved here and can be played offline.",
+            "goSearch": "Find songs",
+            "a11y": { "goSearch": "Search for songs to download" }
+        },
         "scan": {
             "enumerating": "Getting file list…",
             "scanningTitle": "Scanning music",
