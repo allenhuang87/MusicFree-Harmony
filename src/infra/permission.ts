@@ -14,6 +14,9 @@ import {
 } from 'react-native-permissions';
 
 import systemGates from '@/infra/systemGates';
+import { os } from '@/infra/device';
+import { basePath } from '@/infra/paths';
+import { isAtOrUnderDir } from '@/utils/path';
 
 /** 存储读访问态：granted=可读；denied=未授予、可再请求；blocked=永久拒绝、需去系统设置 */
 export type StorageAccessStatus = 'granted' | 'denied' | 'blocked';
@@ -57,8 +60,19 @@ export async function requestStorageReadAccess(): Promise<StorageAccessStatus> {
 /**
  * 请求写存储访问（删原文件用）：R+ 复用全文件访问（读写一体、进本地音乐页通常已授予）；
  * ≤10 请求 WRITE_EXTERNAL_STORAGE——与 READ 同 STORAGE 权限组，READ 已授予时系统静默 granted、不弹窗
+ *
+ * 鸿蒙没有对应的运行时权限。文件在应用自己的文件目录下时（默认下载目录、歌词目录都在这里），
+ * 应用对它本来就有读写权，不需要申请任何权限；传入 `path` 即按此判断。
+ * 目录之外的文件（用户把下载目录改到了公共位置等）是否可删尚未核实，仍按未授权处理
  */
-export async function requestStorageWriteAccess(): Promise<StorageAccessStatus> {
+export async function requestStorageWriteAccess(
+    path?: string,
+): Promise<StorageAccessStatus> {
+    if (os === 'harmony') {
+        return path !== undefined && isAtOrUnderDir(path, basePath)
+            ? 'granted'
+            : 'denied';
+    }
     if (!isAndroid) return 'denied';
     if (usesAllFilesAccess) {
         return requestStorageReadAccess();

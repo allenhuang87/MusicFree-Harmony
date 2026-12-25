@@ -1706,7 +1706,12 @@
         "playback": {
             "section": "播放",
             "autoPlayWhenAppStart": "啟動時自動續播",
-            "mixWithOthers": "允許與其他應用同時播放",
+            "audioConcurrency": "其他應用播放聲音時",
+            "audioConcurrencyOption": {
+                "interrupt": "暫停，對方結束後繼續播放",
+                "duck": "降低音量繼續播放",
+                "mix": "與其他應用同時播放"
+            },
             "clickMusicInSearch": "點擊搜尋結果中的單曲時",
             "clickMusicInSearchOption": {
                 "playMusic": "播放該曲",
@@ -1736,6 +1741,7 @@
             "dirStaleFiles": "無法確認該目錄是否乾淨（可能有清理不掉的下載殘留），為避免檔案損壞沒有切換；請手動清理後重試或換一個位置",
             "dirUnsupported": "目前平台不支援下載",
             "dirNeedsPermission": "需要檔案存取權限才能下載到自選目錄",
+            "dirFixedBySystem": "此裝置上，下載的檔案保存在應用程式自己的目錄裡，位置由系統管理，不能變更",
             "useCellularNetwork": "使用行動網路下載",
             "useCellularNetworkHint": "關閉時下載任務會等待 Wi-Fi",
             "quality": "下載音質",

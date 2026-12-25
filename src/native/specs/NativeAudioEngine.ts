@@ -165,8 +165,13 @@ export interface SetupOptions {
     /** onProgress 间隔 */
     progressIntervalMs: number;
     mixWithOthers: boolean;
+    /** 其他应用出声时的应对方式：interrupt=被打断时暂停、对方结束后续播；duck=降低音量继续播放；mix=与其他应用同时播放 */
+    audioConcurrency: AudioConcurrency;
     notification?: NotificationOptions;
 }
+
+/** 音频并发模式（其他应用出声时本应用如何应对），见 SetupOptions.audioConcurrency */
+export type AudioConcurrency = 'interrupt' | 'duck' | 'mix';
 
 /** onStateChange payload。 */
 export interface StateChangeEvent {
@@ -273,6 +278,8 @@ export interface Spec extends TurboModule {
     /** 线性音量 0..1 */
     setVolume(volume: number): Promise<void>;
     setMixWithOthers(enabled: boolean): void;
+    /** 设置其他应用出声时的应对方式；下次开始播放时生效 */
+    setAudioConcurrency(mode: AudioConcurrency): void;
 
     getProgress(): Promise<Progress>;
     /** 返回 PlaybackState */

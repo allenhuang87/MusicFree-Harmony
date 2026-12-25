@@ -46,6 +46,7 @@ describe('audioEngine setup', () => {
             maxCacheBytes: 512 * 1024 * 1024,
             progressIntervalMs: 500,
             mixWithOthers: false,
+            audioConcurrency: 'interrupt',
         });
     });
 });

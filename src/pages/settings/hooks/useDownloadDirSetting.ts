@@ -11,6 +11,7 @@ import { showToast } from '@/components/overlay';
 import { useConfig } from '@/core/config';
 import { download } from '@/core/download';
 import { useT } from '@/i18n';
+import { os } from '@/infra/device';
 import {
     openStorageSettings,
     requestStorageWriteAccess,
@@ -51,6 +52,15 @@ export function useDownloadDirSetting() {
     useConfig('basic.downloadPath');
     const dir = download.getDownloadDir();
     const isDefault = download.isUsingDefaultDownloadDir();
+    /**
+     * 能否自选下载目录。鸿蒙手机上不能：应用只能写自己的沙箱目录，系统也不提供
+     * 「选择任意文件夹」的能力（DocumentViewPicker 的文件夹选择仅支持 2in1 设备，
+     * Environment.getUserDownloadDir 自 API 12 起不再向三方应用开放）。
+     * 这里为 false 时设置行不响应点击，并改用 dirFixedBySystem 说明原因——
+     * 否则会走到 requestStorageWriteAccess，它在鸿蒙上固定返回「未授权」，
+     * 弹出「需要文件访问权限」，把用户引向一个并不存在的权限
+     */
+    const canChoose = os !== 'harmony';
     /**
      * 两行各一个忙碌位——**两件事就是两个开关**
      *
@@ -168,5 +178,5 @@ export function useDownloadDirSetting() {
             .catch(() => undefined);
     }, [apply, t]);
 
-    return { dir, isDefault, choosing, resetting, choose, reset };
+    return { dir, isDefault, choosing, resetting, choose, reset, canChoose };
 }

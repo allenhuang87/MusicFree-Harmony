@@ -35,6 +35,8 @@ local.properties
 !debug.keystore
 keystore.properties
 .kotlin/
+# HarmonyOS 签名配置：含密钥库口令与本机证书路径，只存在于本机
+harmony/.sign/
 
 # node.js
 #

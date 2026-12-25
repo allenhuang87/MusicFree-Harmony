@@ -26,6 +26,7 @@ import { AudioPlayerSlot, type PlayerCallbacks } from './audio/AudioPlayerSlot';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { wantAgent } from '@kit.AbilityKit';
 import { avSession } from '@kit.AVSessionKit';
+import { audio } from '@kit.AudioKit';
 
 type Spec = NativeAudioEngine.Spec;
 type AudioItem = NativeAudioEngine.AudioItem;
@@ -37,16 +38,52 @@ type FxStats = NativeAudioEngine.FxStats;
 
 type PlaybackState = 'idle' | 'loading' | 'buffering' | 'playing' | 'paused' | 'stopped' | 'error';
 
+/**
+ * 其他应用出声时的应对方式（与 JS 侧 basic.audioConcurrency / AudioConcurrency 同名同义）
+ * interrupt：被打断时暂停，对方结束后继续播放
+ * duck：降低音量继续播放，对方结束后音量恢复
+ * mix：与其他应用同时播放
+ */
+type AudioConcurrency = 'interrupt' | 'duck' | 'mix';
+
+/**
+ * 音频并发模式（audio.AudioConcurrencyMode 的数值，避免为此引入 @kit.AudioKit 的类型）
+ * 按设备 SDK 声明核对：DEFAULT = 0、MIX_WITH_OTHERS = 1、DUCK_OTHERS = 2、PAUSE_OTHERS = 3
+ */
+const AUDIO_CONCURRENCY_DEFAULT = 0;
+const AUDIO_CONCURRENCY_MIX_WITH_OTHERS = 1;
+const AUDIO_CONCURRENCY_DUCK_OTHERS = 2;
+
+/** 把 JS 传来的值收窄为并发模式；缺失或不认识的值一律按「被打断」处理 */
+function toAudioConcurrency(value: unknown): AudioConcurrency {
+  if (value === 'duck' || value === 'mix') {
+    return value;
+  }
+  return 'interrupt';
+}
+
 /** 引擎版本号；JS 侧用于区分能力 */
 const ENGINE_VERSION = 'harmony-avplayer-1';
 /** 向 JS 索要音源的超时（毫秒），与 Android 实现一致 */
 const RESOLVE_TIMEOUT_MS = 25_000;
 
-/** 音频焦点打断类型（audio.InterruptHint 的数值，避免为此引入 @kit.AudioKit 的类型） */
+/**
+ * 音频焦点打断类型（audio.InterruptHint 的数值，避免为此引入 @kit.AudioKit 的类型）
+ * RESUME = 1：音频焦点重新可用，应用可以主动恢复播放（SDK 注明此事件只能由应用自行处理，系统不会代劳）
+ */
+const INTERRUPT_HINT_RESUME = 1;
 const INTERRUPT_HINT_PAUSE = 2;
 const INTERRUPT_HINT_STOP = 3;
 const INTERRUPT_HINT_DUCK = 4;
 const INTERRUPT_HINT_UNDUCK = 5;
+const INTERRUPT_HINT_MUTE = 6;
+const INTERRUPT_HINT_UNMUTE = 7;
+
+/**
+ * 打断的处理方式（audio.InterruptForceType 的数值）
+ * SHARE = 1：系统不代为处理，只给出建议操作，须由应用自己执行（SDK 对 RESUME 注明只能是这一种）
+ */
+const INTERRUPT_FORCE_TYPE_SHARE = 1;
 
 /**
  * 长时任务类型「音频播放」，即 backgroundTaskManager.BackgroundMode.AUDIO_PLAYBACK。
@@ -141,6 +178,12 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
   private state: PlaybackState = 'idle';
   /** 播放意图：停止态恒为 false */
   private playWhenReady = false;
+  /**
+   * 因音频焦点被打断而暂停，收到系统的「焦点恢复」通知后应自动续播。
+   * 只在「打断到来时正在播放」的情况下置位：本来就没在播的话，焦点回来也不该自己响起来。
+   * 用户随后的播放 / 暂停 / 停止操作会清除它，以用户意图为准
+   */
+  private resumeOnFocusGain = false;
   /** 是否持有音频播放的长时任务（申请成功后置位，释放后清除；用于避免重复申请 / 重复释放） */
   private backgroundTaskHeld = false;
   /** 当前持有的媒体会话；未创建或已销毁时为 null */
@@ -149,6 +192,11 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
   private avSessionBusy = false;
   private rate = 1;
   private volume = 1;
+  /**
+   * 其他应用出声时的应对方式。经音频会话的并发模式生效（见 #applyAudioConcurrency），
+   * 在每次开始播放前设置一遍
+   */
+  private audioConcurrency: AudioConcurrency = 'interrupt';
 
   private nextRequestId = 1;
   private nextDeliveryId = 1;
@@ -187,6 +235,7 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
     this.options.maxCacheBytes = options.maxCacheBytes;
     this.options.progressIntervalMs = Math.max(50, options.progressIntervalMs);
     this.options.mixWithOthers = options.mixWithOthers;
+    this.audioConcurrency = toAudioConcurrency(options.audioConcurrency);
     await Promise.all([this.current.player.create(), this.next.player.create()]);
     this.bindSlotCallbacks(this.current, true);
     this.bindSlotCallbacks(this.next, false);
@@ -234,10 +283,13 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
         // 停止态由 JS 先恢复（resume 会重新 setAudio）；keepIntent 的重建在此不生效
         throw new EngineError('E_STOPPED', '引擎处于停止状态');
       }
+      // 换曲目：此前那首的「等待焦点恢复后续播」不再适用
+      this.resumeOnFocusGain = false;
       const shouldPlay = keepIntent ? this.playWhenReady : autoPlay;
       this.playWhenReady = shouldPlay;
       await this.loadSlot(this.current, item, 'current');
       if (shouldPlay) {
+        await this.applyAudioConcurrency();
         await this.current.player.play();
         this.setState('playing');
         this.emitStarted(this.current);
@@ -258,11 +310,19 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
   }
 
   play(): Promise<void> {
+    // 用户主动播放：清除「等待焦点恢复后自动续播」，以用户意图为准
+    this.resumeOnFocusGain = false;
+    return this.startPlayback();
+  }
+
+  /** 开始播放当前槽（已加载时）。对外 play() 与焦点恢复后的自动续播共用 */
+  private startPlayback(): Promise<void> {
     return this.enqueue(async () => {
       this.playWhenReady = true;
       if (!this.current.loaded) {
         return;
       }
+      await this.applyAudioConcurrency();
       await this.current.player.play();
       this.setState('playing');
       this.emitStarted(this.current);
@@ -272,6 +332,8 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
 
   pause(): Promise<void> {
     return this.enqueue(async () => {
+      // 用户主动暂停：清除「等待焦点恢复后自动续播」。否则被打断后手动暂停，焦点恢复时又会自己响起来
+      this.resumeOnFocusGain = false;
       this.playWhenReady = false;
       if (!this.current.loaded) {
         return;
@@ -283,6 +345,7 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
 
   stop(): Promise<void> {
     return this.enqueue(async () => {
+      this.resumeOnFocusGain = false;
       this.playWhenReady = false;
       this.cancelPendingResolves();
       await Promise.all([this.current.player.stop(), this.next.player.stop()]);
@@ -317,6 +380,45 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
 
   setMixWithOthers(enabled: boolean): void {
     this.options.mixWithOthers = enabled;
+  }
+
+  /**
+   * 设置其他应用出声时的应对方式。只记下取值：它经音频会话的并发模式生效，
+   * 而会话在每次开始播放前才设置（见 #applyAudioConcurrency），故改动从下次开始播放时起作用
+   */
+  setAudioConcurrency(mode: unknown): void {
+    const next = toAudioConcurrency(mode);
+    if (next === this.audioConcurrency) {
+      return;
+    }
+    this.trace(`audio concurrency changed: ${this.audioConcurrency} -> ${next}`);
+    this.audioConcurrency = next;
+  }
+
+  /**
+   * 让音频会话按当前的并发模式工作。
+   *
+   * 并发模式是进程级的设置，经 audio.AudioSessionManager 激活后对应用创建的音频流生效：
+   * - mix：与其他应用的声音混音，本应用不会被别的应用的声音暂停
+   * - duck：别的应用出声时，本应用降低音量继续播放（对应打断事件 DUCK / UNDUCK）
+   * - interrupt：采用系统默认策略——被别的应用的声音暂停，对方结束后由本应用自行续播
+   *
+   * 每次开始播放前都设置一遍：会话状态可能已被系统改变（如退到后台后暂停），重新激活才能保证模式生效。
+   * 不需要额外权限。失败只记录日志，不影响播放本身——此时按系统默认策略（被打断）工作
+   */
+  private async applyAudioConcurrency(): Promise<void> {
+    const mode = this.audioConcurrency === 'mix'
+      ? AUDIO_CONCURRENCY_MIX_WITH_OTHERS
+      : this.audioConcurrency === 'duck'
+        ? AUDIO_CONCURRENCY_DUCK_OTHERS
+        : AUDIO_CONCURRENCY_DEFAULT;
+    try {
+      const manager = audio.getAudioManager().getSessionManager();
+      await manager.activateAudioSession({ concurrencyMode: mode as audio.AudioConcurrencyMode });
+      this.trace(`audio session activated, concurrency=${this.audioConcurrency}`);
+    } catch (e) {
+      this.trace(`audio session activate failed: ${(e as Error).message ?? String(e)}`);
+    }
   }
 
   async getProgress(): Promise<Progress> {
@@ -653,7 +755,7 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
     if (isCurrent) {
       callbacks.onEnded = (): void => this.onCurrentEnded();
       callbacks.onBuffering = (buffering: boolean): void => this.onCurrentBuffering(buffering);
-      callbacks.onInterrupt = (hint: number): void => this.onAudioInterrupt(hint);
+      callbacks.onInterrupt = (hint: number, forceType: number): void => this.onAudioInterrupt(hint, forceType);
       callbacks.onError = (message: string): void => this.onCurrentError(message);
     }
     slot.player.setCallbacks(callbacks);
@@ -676,18 +778,47 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
     this.setState('error');
   }
 
-  /** 音频焦点：系统强制暂停 / 停止时已自行处理，只需同步 JS 的意图；非强制时交由 JS 决定 */
-  private onAudioInterrupt(hint: number): void {
+  /**
+   * 音频焦点被打断（来电、其他应用播放音视频等）
+   *
+   * 系统只负责暂停，不会替应用恢复：SDK 对 INTERRUPT_HINT_PAUSE 的说明是「音频焦点暂时丢失，
+   * 焦点重新可用时会收到 INTERRUPT_HINT_RESUME」，而 RESUME「只能由应用主动处理」。
+   * 此前没有处理 RESUME，焦点回来后播放器一直停着——表现为被视频等声音打断后，
+   * 那个声音停了，音乐却不恢复。故这里在打断时记下「应否续播」，收到 RESUME 时续播
+   *
+   * forceType（audio.InterruptForceType）：0 = 系统已强制处理（播放器已被系统暂停 / 停止）；
+   * 1 = 系统不代为处理，只给出建议，须由应用自己执行
+   */
+  private onAudioInterrupt(hint: number, forceType: number): void {
+    // 系统不代为处理时，暂停 / 停止要应用自己做；强制类型下播放器已被系统处理，不必再动
+    const selfHandled = forceType === INTERRUPT_FORCE_TYPE_SHARE;
     switch (hint) {
       case INTERRUPT_HINT_PAUSE:
+        // 只有打断前正在播放（或正要播放）才需要续播；本来就是暂停的，焦点回来也不该响
+        this.resumeOnFocusGain =
+          this.state === 'playing' || this.state === 'buffering' || this.playWhenReady;
         this.playWhenReady = false;
+        if (selfHandled) {
+          this.current.player.pause().catch((e: Error): void => {
+            this.trace(`interrupt self-pause failed: ${e.message ?? String(e)}`);
+          });
+        }
         this.setState('paused');
         this.ctx.rnInstance.emitDeviceEvent('remote', { command: 'pause', payload: { permanent: false } });
         break;
       case INTERRUPT_HINT_STOP:
+        this.resumeOnFocusGain = false;
         this.playWhenReady = false;
+        if (selfHandled) {
+          this.current.player.stop().catch((e: Error): void => {
+            this.trace(`interrupt self-stop failed: ${e.message ?? String(e)}`);
+          });
+        }
         this.setState('stopped');
         this.ctx.rnInstance.emitDeviceEvent('remote', { command: 'pause', payload: { permanent: true } });
+        break;
+      case INTERRUPT_HINT_RESUME:
+        this.resumeAfterInterrupt();
         break;
       case INTERRUPT_HINT_DUCK:
         this.ctx.rnInstance.emitDeviceEvent('remote', { command: 'duck', payload: { paused: false, permanent: false } });
@@ -695,9 +826,38 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
       case INTERRUPT_HINT_UNDUCK:
         this.ctx.rnInstance.emitDeviceEvent('remote', { command: 'duck', payload: { paused: false, permanent: false } });
         break;
+      case INTERRUPT_HINT_MUTE:
+      case INTERRUPT_HINT_UNMUTE:
+        // 静音 / 取消静音：播放不中断，引擎无需处理（此前这两种类型落到 default 被忽略，行为不变，这里只是写明）
+        break;
       default:
         break;
     }
+  }
+
+  /**
+   * 音频焦点恢复后续播。仅在打断前正在播放、且用户此后没有另外操作的情况下进行。
+   * 续播经操作队列串行执行，并重新申请长时任务与媒体会话（由 playing 状态触发）
+   */
+  private resumeAfterInterrupt(): void {
+    if (!this.resumeOnFocusGain) {
+      this.trace('interrupt resume ignored (was not playing before the interrupt)');
+      return;
+    }
+    this.resumeOnFocusGain = false;
+    if (!this.current.loaded || this.current.item === null) {
+      return;
+    }
+    this.trace('interrupt resume: continuing playback');
+    void this.startPlayback()
+      .then((): void => {
+        // JS 只经 remote 事件同步播放意图（不回填状态事件）。续播是原生自行发起的，
+        // 不发这一条的话播放器已出声、JS 仍记为暂停，界面停在暂停态
+        this.ctx.rnInstance.emitDeviceEvent('remote', { command: 'play' });
+      })
+      .catch((e: Error): void => {
+        this.trace(`interrupt resume failed: ${e.message ?? String(e)}`);
+      });
   }
 
   // ———————————————————————— 进度上报 ————————————————————————

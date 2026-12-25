@@ -10,6 +10,7 @@ jest.mock('@/native/audioEngine', () => ({
         getCacheSize: () => mockGetCacheSize(),
         clearCache: () => mockClearCache(),
         setMixWithOthers: (enabled: boolean) => mockSetMixWithOthers(enabled),
+        setAudioConcurrency: (mode: string) => mockSetAudioConcurrency(mode),
     },
     isPlaybackActive: () => false,
     PlaybackState: { Idle: 'idle', Playing: 'playing', Paused: 'paused' },
@@ -35,6 +36,7 @@ const mockSlotPlay = jest.fn<Promise<void>, [unknown, unknown?]>(
 const mockGetCacheSize = jest.fn(async () => 0);
 const mockClearCache = jest.fn(async () => undefined);
 const mockSetMixWithOthers = jest.fn();
+const mockSetAudioConcurrency = jest.fn();
 /** 下发原生元数据的口，用例据此断言「哪些字段到了原生」 */
 const mockSlotUpdateMeta = jest.fn(async (_item: unknown) => undefined);
 
@@ -106,6 +108,8 @@ import type { MusicItem } from '@/types';
 const QUALITY_KEY = 'basic.defaultPlayQuality';
 const CACHE_SIZE_KEY = 'basic.maxCacheSize';
 const DEFAULT_CACHE_BYTES = 512 * 1024 * 1024;
+/** 并发模式键：真实配置对它有默认值（被打断），假配置同样回落 */
+const CONCURRENCY_DEFAULT_KEY = 'basic.audioConcurrency';
 
 /** 同步派发的假 config：复刻 MMKV「set 内联通知监听器」的真实时序 */
 function makeConfig(initial: Record<string, unknown> = {}) {
@@ -114,7 +118,11 @@ function makeConfig(initial: Record<string, unknown> = {}) {
     const config = {
         get: (key: string) =>
             values[key] ??
-            (key === CACHE_SIZE_KEY ? DEFAULT_CACHE_BYTES : undefined),
+            (key === CACHE_SIZE_KEY
+                ? DEFAULT_CACHE_BYTES
+                : key === CONCURRENCY_DEFAULT_KEY
+                  ? 'interrupt'
+                  : undefined),
         getStored: (key: string) => values[key],
         set: (key: string, value: unknown) => {
             values[key] = value;
@@ -186,40 +194,104 @@ describe('单次播放来源', () => {
     });
 });
 
-describe('同时播放', () => {
-    it.each([undefined, false, true])(
-        'setup 读取旧配置值 %s',
-        async enabled => {
-            const { player } = makePlayer({ 'basic.notInterrupt': enabled });
+describe('其他应用出声时的应对方式', () => {
+    const CONCURRENCY_KEY = 'basic.audioConcurrency';
+    const LEGACY_KEY = 'basic.notInterrupt';
+
+    it.each(['interrupt', 'duck', 'mix'] as const)(
+        'setup 把设置值 %s 传给原生',
+        async mode => {
+            const { player } = makePlayer({ [CONCURRENCY_KEY]: mode });
 
             await player.setup();
 
             expect(mockSlotSetup).toHaveBeenCalledWith(
-                expect.objectContaining({ mixWithOthers: enabled ?? false }),
+                expect.objectContaining({ audioConcurrency: mode }),
             );
         },
     );
 
-    it('配置开关和清除即时生效，不重载歌曲或重复订阅', async () => {
+    it.each([undefined, 'unknown-value'])(
+        '未设置或存量值不合法（%s）时按「被打断」处理',
+        async mode => {
+            const { player } = makePlayer({ [CONCURRENCY_KEY]: mode });
+
+            await player.setup();
+
+            expect(mockSlotSetup).toHaveBeenCalledWith(
+                expect.objectContaining({ audioConcurrency: 'interrupt' }),
+            );
+        },
+    );
+
+    it('旧版开关为开时迁移为「与其他应用同时播放」', async () => {
+        const { player, config } = makePlayer({ [LEGACY_KEY]: true });
+
+        await player.setup();
+
+        expect(config.getStored(CONCURRENCY_KEY)).toBe('mix');
+        // 旧键被清除，即迁移完成
+        expect(config.getStored(LEGACY_KEY)).toBeUndefined();
+    });
+
+    it('旧版开关为关时迁移为「被打断」', async () => {
+        const { player, config } = makePlayer({ [LEGACY_KEY]: false });
+
+        await player.setup();
+
+        expect(config.getStored(CONCURRENCY_KEY)).toBe('interrupt');
+        expect(config.getStored(LEGACY_KEY)).toBeUndefined();
+    });
+
+    it('用户已改过新设置时不被旧值覆盖，只清除旧键', async () => {
+        const { player, config } = makePlayer({
+            [LEGACY_KEY]: true,
+            [CONCURRENCY_KEY]: 'duck',
+        });
+
+        await player.setup();
+
+        expect(config.getStored(CONCURRENCY_KEY)).toBe('duck');
+        expect(config.getStored(LEGACY_KEY)).toBeUndefined();
+    });
+
+    it('没有旧设置时不写入新键', async () => {
+        const { player, config } = makePlayer();
+
+        await player.setup();
+
+        expect(config.getStored(CONCURRENCY_KEY)).toBeUndefined();
+    });
+
+    it('修改设置即时下发，不重载歌曲或重复订阅', async () => {
         const { player, config } = makePlayer();
         await player.setup();
         await player.setup();
 
-        config.set('basic.notInterrupt', true);
-        config.set('basic.notInterrupt', false);
-        config.set('basic.notInterrupt');
+        config.set(CONCURRENCY_KEY, 'duck');
+        config.set(CONCURRENCY_KEY, 'mix');
+        config.set(CONCURRENCY_KEY, 'interrupt');
 
-        expect(mockSetMixWithOthers.mock.calls).toEqual([
-            [true],
-            [false],
-            [false],
+        expect(mockSetAudioConcurrency.mock.calls).toEqual([
+            ['duck'],
+            ['mix'],
+            ['interrupt'],
         ]);
         expect(mockSlotSetup).toHaveBeenCalledTimes(1);
         expect(mockReload).not.toHaveBeenCalled();
         expect(mockSlotPlay).not.toHaveBeenCalled();
     });
 
-    it('初始化尚未完成时修改配置仍下发最新值', async () => {
+    it('清除设置后回落为「被打断」', async () => {
+        const { player, config } = makePlayer({ [CONCURRENCY_KEY]: 'mix' });
+        await player.setup();
+
+        config.set(CONCURRENCY_KEY);
+
+        expect(mockSetAudioConcurrency).toHaveBeenLastCalledWith('interrupt');
+    });
+
+    it('初始化尚未完成时修改设置仍下发最新值', async () => {
         let finishSetup = () => undefined as void;
         mockSlotSetup.mockImplementation(
             () =>
@@ -230,13 +302,13 @@ describe('同时播放', () => {
         const { player, config } = makePlayer();
 
         const pending = player.setup();
-        config.set('basic.notInterrupt', true);
-        expect(mockSetMixWithOthers).toHaveBeenCalledWith(true);
+        config.set(CONCURRENCY_KEY, 'mix');
+        expect(mockSetAudioConcurrency).toHaveBeenCalledWith('mix');
 
         finishSetup();
         await pending;
         expect(mockSlotSetup).toHaveBeenCalledWith(
-            expect.objectContaining({ mixWithOthers: false }),
+            expect.objectContaining({ audioConcurrency: 'interrupt' }),
         );
     });
 });
@@ -252,6 +324,7 @@ describe('流式缓存', () => {
             cacheEnabled: true,
             maxCacheBytes,
             mixWithOthers: false,
+            audioConcurrency: 'interrupt',
         });
     });
 
@@ -264,6 +337,7 @@ describe('流式缓存', () => {
             cacheEnabled: true,
             maxCacheBytes: DEFAULT_CACHE_BYTES,
             mixWithOthers: false,
+            audioConcurrency: 'interrupt',
         });
     });
 
@@ -275,6 +349,7 @@ describe('流式缓存', () => {
         expect(mockSlotSetup).toHaveBeenCalledWith({
             cacheEnabled: true,
             mixWithOthers: false,
+            audioConcurrency: 'interrupt',
         });
     });
 

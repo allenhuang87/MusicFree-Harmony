@@ -14,6 +14,7 @@ import {
 } from '@/native/audioEngine';
 import { isLocalPlatform, isSameMediaRef, mediaKey } from '@/utils/media';
 
+import { migrateLegacyConcurrency, readAudioConcurrency } from './audioConcurrency';
 import { PlayQueue } from './queue';
 import { PlayerSession } from './session';
 import { SlotController } from './slots';
@@ -150,14 +151,18 @@ export class Player implements IPlayer {
 
     async #runSetup(): Promise<void> {
         const maxCacheBytes = this.#config.get('basic.maxCacheSize');
-        this.#config.subscribe(['basic.notInterrupt'], () => {
-            audioEngine.setMixWithOthers(
-                this.#config.get('basic.notInterrupt') ?? false,
+        // 旧版「允许与其他应用同时播放」开关一次性迁到 basic.audioConcurrency；失败不影响启动，下次重试
+        migrateLegacyConcurrency(this.#config);
+        this.#config.subscribe(['basic.audioConcurrency'], () => {
+            audioEngine.setAudioConcurrency(
+                readAudioConcurrency(this.#config),
             );
         });
         await this.#slots.setup({
             cacheEnabled: true,
-            mixWithOthers: this.#config.get('basic.notInterrupt') ?? false,
+            // 旧字段仅为原生接口兼容保留；实际行为由 audioConcurrency 决定
+            mixWithOthers: readAudioConcurrency(this.#config) === 'mix',
+            audioConcurrency: readAudioConcurrency(this.#config),
             ...(this.#config.isValid('basic.maxCacheSize', maxCacheBytes)
                 ? { maxCacheBytes }
                 : {}),

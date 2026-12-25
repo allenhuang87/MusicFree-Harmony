@@ -34,9 +34,29 @@ export function PlaybackSection() {
                 configKey="basic.autoPlayWhenAppStart"
                 label={t('settings.playback.autoPlayWhenAppStart')}
             />
-            <SwitchRow
-                configKey="basic.notInterrupt"
-                label={t('settings.playback.mixWithOthers')}
+            <ChoiceRow
+                configKey="basic.audioConcurrency"
+                label={t('settings.playback.audioConcurrency')}
+                options={[
+                    {
+                        value: 'interrupt',
+                        label: t(
+                            'settings.playback.audioConcurrencyOption.interrupt',
+                        ),
+                    },
+                    {
+                        value: 'duck',
+                        label: t(
+                            'settings.playback.audioConcurrencyOption.duck',
+                        ),
+                    },
+                    {
+                        value: 'mix',
+                        label: t(
+                            'settings.playback.audioConcurrencyOption.mix',
+                        ),
+                    },
+                ]}
             />
             <ChoiceRow
                 configKey="basic.clickMusicInSearch"

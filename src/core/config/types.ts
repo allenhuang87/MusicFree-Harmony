@@ -34,7 +34,18 @@ export interface ConfigSchema {
     'basic.useCelluarNetworkPlay': boolean;
     /** 播放：App 启动时自动续播上次曲目 */
     'basic.autoPlayWhenAppStart': boolean;
+    /**
+     * 旧版「允许与其他应用同时播放」开关。已被 basic.audioConcurrency 取代：
+     * 键名是持久化契约，保留不删（wire 冻结），由 core/player 启动时一次性迁移后不再读
+     */
     'basic.notInterrupt': boolean;
+    /**
+     * 播放：其他应用出声时本应用如何应对
+     * - interrupt：被打断时暂停，对方结束后继续播放
+     * - duck：降低音量继续播放，对方结束后音量恢复
+     * - mix：与其他应用同时播放
+     */
+    'basic.audioConcurrency': 'interrupt' | 'duck' | 'mix';
     /** 播放：播放失败时自动停止（关则自动跳下一首） */
     'basic.autoStopWhenError': boolean;
     /** 播放：默认播放音质 */
@@ -203,6 +214,8 @@ export const configDefaults: Partial<ConfigSchema> = {
     'basic.useCelluarNetworkPlay': false,
     'basic.autoPlayWhenAppStart': false,
     'basic.notInterrupt': false,
+    /** 默认被打断：对方结束后自动续播（多数人的预期，也是系统推荐做法） */
+    'basic.audioConcurrency': 'interrupt',
     'basic.autoStopWhenError': false,
     'basic.defaultPlayQuality': 'standard',
     'basic.playQualityOrder': 'asc',
@@ -280,6 +293,7 @@ export const configRules = {
     'basic.useCelluarNetworkPlay': isBoolean,
     'basic.autoPlayWhenAppStart': isBoolean,
     'basic.notInterrupt': isBoolean,
+    'basic.audioConcurrency': oneOf('interrupt', 'duck', 'mix'),
     'basic.autoStopWhenError': isBoolean,
     'basic.defaultPlayQuality': isQualityKey,
     'basic.playQualityOrder': oneOf('asc', 'desc'),

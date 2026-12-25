@@ -201,6 +201,7 @@ const SETTINGS_WHITELIST: readonly Exclude<
     'plugin.ignoreAppVersion',
     'basic.useCelluarNetworkPlay',
     'basic.autoPlayWhenAppStart',
+    'basic.audioConcurrency',
     'basic.autoStopWhenError',
     'basic.defaultPlayQuality',
     'basic.playQualityOrder',

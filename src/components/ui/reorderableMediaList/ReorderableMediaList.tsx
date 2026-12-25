@@ -140,15 +140,33 @@ export function ReorderableMediaList<T>({
         [hoverIndex],
     );
 
-    const toggleSelect = useCallback((key: string) => {
-        callbacksRef.current.onToggleSelect?.(key);
-    }, []);
-
     /** 起手位置所在的行号（超出内容区返回 -1） */
     const rowIndexAt = useCallback((y: number): number => {
         const index = Math.floor((y + scrollTopRef.current) / ROW_HEIGHT);
         return index >= 0 && index < rowsRef.current.length ? index : -1;
     }, []);
+
+    /**
+     * 按下时的触点（相对列表视口）。记在共享值里：按下与抬起是两次不同的回调，
+     * 且抬起时手指已离开屏幕、事件里拿不到它的位置，只能用按下时记下的坐标定位行
+     */
+    const tapOrigin = useSharedValue({ x: 0, y: 0 });
+    /**
+     * 本次按压已被处理（已切换选中，或已判定不是点按）。原始触摸与手势库判定两条路径共用，
+     * 保证同一次按压最多切换一次——否则两条都触发会切两次、等于没切
+     */
+    const tapHandled = useSharedValue(true);
+
+    /**
+     * 定位并切换触点所在行的选中。在 JS 线程执行：定位行要读滚动位置（scrollTopRef），
+     * 它是 JS 侧的普通对象，UI 线程的手势回调里读不到最新值
+     */
+    const selectRowAt = useCallback((y: number) => {
+        const row = rowsRef.current[rowIndexAt(y)];
+        if (row) {
+            callbacksRef.current.onToggleSelect?.(row.key);
+        }
+    }, [rowIndexAt]);
 
     // 把手拖拽：长按后开始，跟手位移，松手提交
     const panGesture = useMemo(
@@ -183,20 +201,63 @@ export function ReorderableMediaList<T>({
         [dragEnabled, beginDrag, endDrag, rowIndexAt, dragOffset, hoverIndex],
     );
 
-    // 整行短按切换选中
+    /**
+     * 整行短按切换选中
+     *
+     * 点按由自己用原始触摸事件判定（按下记位置 → 抬起时位移仍在阈值内），挂在
+     * Gesture.Manual() 上：它只转发触摸、不做任何判定，也不会失败
+     *
+     * 不能用 Gesture.Tap() 的 onEnd：鸿蒙移植版
+     * （@react-native-oh-tpl/react-native-gesture-handler 2.14.16）的 Tap 在真机上不稳定——
+     * 手指未移动、按住后抬起，手势仍被中途判失败，onEnd 从不触发，
+     * 表现为多选页点行没反应、只有「全选」有用。失败后它也不再转发抬起事件，
+     * 故原始触摸回调同样不能挂在 Tap 上
+     *
+     * 与滚动并存：ScrollView 自己处理滚动。这里只在「按下与抬起位置相近」时才认定为点按，
+     * 手指滑离起点即作废（onTouchesMove），不会把滚动误判成选中
+     */
     const tapGesture = useMemo(
         () =>
-            Gesture.Tap()
+            Gesture.Manual()
                 .enabled(selectable)
-                .maxDistance(TAP_MAX_DISTANCE)
-                .onEnd(e => {
-                    const index = rowIndexAt(e.y);
-                    const row = index >= 0 ? rowsRef.current[index] : undefined;
-                    if (row) {
-                        scheduleOnRN(toggleSelect, row.key);
+                .onTouchesDown(e => {
+                    const touch = e.allTouches[0];
+                    if (touch) {
+                        tapOrigin.value = { x: touch.x, y: touch.y };
+                        // 初值 true：手指按下前，任何抬起事件都不该触发
+                        tapHandled.value = false;
                     }
+                })
+                .onTouchesMove(e => {
+                    if (tapHandled.value) {
+                        return;
+                    }
+                    const touch = e.allTouches[0];
+                    if (!touch) {
+                        return;
+                    }
+                    const origin = tapOrigin.value;
+                    // 按住期间滑离起点超过阈值 = 滚动列表，不是点按
+                    if (
+                        Math.abs(touch.x - origin.x) > TAP_MAX_DISTANCE ||
+                        Math.abs(touch.y - origin.y) > TAP_MAX_DISTANCE
+                    ) {
+                        tapHandled.value = true;
+                    }
+                })
+                .onTouchesCancelled(() => {
+                    // 系统收回触摸（来电、手势导航等）：不算点按
+                    tapHandled.value = true;
+                })
+                .onTouchesUp(() => {
+                    if (tapHandled.value) {
+                        return;
+                    }
+                    tapHandled.value = true;
+                    // 抬起时手指已不在 allTouches 里，位置取按下时记下的
+                    scheduleOnRN(selectRowAt, tapOrigin.value.y);
                 }),
-        [selectable, rowIndexAt, toggleSelect],
+        [selectable, selectRowAt, tapOrigin, tapHandled],
     );
 
     // 把手拖拽优先于整行点按

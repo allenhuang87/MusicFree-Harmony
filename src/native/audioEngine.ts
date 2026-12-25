@@ -14,6 +14,7 @@ import type {
     FxStats,
     SetupOptions,
     RemotePayload,
+    AudioConcurrency,
 } from './specs/NativeAudioEngine';
 
 // DTO 直接 re-export（不重定义，避免第二真相源）
@@ -25,6 +26,7 @@ export type {
     SetupOptions,
     NotificationOptions,
     RemotePayload,
+    AudioConcurrency,
 } from './specs/NativeAudioEngine';
 
 /** 播放状态（spec 里是裸 string，这里回填语义 enum） */
@@ -157,6 +159,7 @@ const DEFAULT_SETUP: SetupOptions = {
     maxCacheBytes: 512 * 1024 * 1024,
     progressIntervalMs: 500,
     mixWithOthers: false,
+    audioConcurrency: 'interrupt',
 };
 
 type ProgressConsumer = (
@@ -260,6 +263,8 @@ export const audioEngine = {
     setVolume: (volume: number): Promise<void> => Native.setVolume(volume),
     setMixWithOthers: (enabled: boolean): void =>
         Native.setMixWithOthers(enabled),
+    setAudioConcurrency: (mode: AudioConcurrency): void =>
+        Native.setAudioConcurrency(mode),
     getProgress: (): Promise<Progress> => Native.getProgress(),
     getState: async (): Promise<PlaybackState> =>
         (await Native.getState()) as PlaybackState,

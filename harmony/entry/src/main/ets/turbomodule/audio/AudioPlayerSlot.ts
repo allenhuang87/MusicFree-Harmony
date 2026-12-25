@@ -13,6 +13,7 @@
 import { media } from '@kit.MediaKit';
 import { audio } from '@kit.AudioKit';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { fileIo as fs } from '@kit.CoreFileKit';
 
 /** 由上层关注的事件；全部可选 */
 export interface PlayerCallbacks {
@@ -39,6 +40,31 @@ export class AudioPlayerSlot {
   private callbacks: PlayerCallbacks = {};
   /** 日志出口，由引擎注入；未注入时不输出。播放异常时先看这里记录的状态迁移 */
   private log: ((message: string) => void) | null = null;
+
+  /**
+   * 最近一次 error 事件；没有则为 null。
+   * AVPlayer 报错时可能只发 error 事件、状态仍停在 idle（例如给它一个它不接受的地址），
+   * 此时不会进入 error 状态，只等 stateChange 的等待会永远等下去。等待中的操作据此自行失败。
+   */
+  private lastError: string | null = null;
+
+  /** 正在等待状态变化的操作；error 事件到来时逐个通知并清空 */
+  private errorWaiters: ((message: string) => void)[] = [];
+
+  /** 当前交给播放器的本地文件；播放期间必须保持打开 */
+  private localFile: LocalFile | null = null;
+
+  /** 关掉上一次打开的本地文件（换歌、停止或释放时调用） */
+  private closeLocalFile(): void {
+    if (this.localFile !== null) {
+      try {
+        fs.closeSync(this.localFile.fd);
+      } catch (_e) {
+        // 关闭失败不影响后续，文件描述符会随进程回收
+      }
+      this.localFile = null;
+    }
+  }
 
   /** 已缓冲到的位置（毫秒） */
   bufferedMs = 0;
@@ -109,6 +135,14 @@ export class AudioPlayerSlot {
     });
     player.on('error', (err: BusinessError): void => {
       this.trace(`[AudioPlayer] error event code=${err.code} message=${err.message}`);
+      this.lastError = `AVPlayer 错误 ${err.code}: ${err.message}`;
+      // 报错不一定伴随状态变化：通知正在等待的操作，让它带着这次错误结束
+      if (this.errorWaiters.length > 0) {
+        const message = this.lastError;
+        const waiters = this.errorWaiters;
+        this.errorWaiters = [];
+        waiters.forEach(waiter => waiter(message));
+      }
       if (this.callbacks.onError !== undefined) {
         this.callbacks.onError(`AVPlayer 错误 ${err.code}: ${err.message}`);
       }
@@ -134,6 +168,8 @@ export class AudioPlayerSlot {
     const generation = ++this.generation;
     this.ready = false;
     this.bufferedMs = 0;
+    // 新的一次加载：上一次的错误不再算数
+    this.lastError = null;
     this.trace(`[AudioPlayer] load gen=${generation} state=${player.state} headers=${request.headers ? Object.keys(request.headers).join('|') : '(none)'} url=${request.url.slice(0, 110)}`);
 
     // 已有音源时先重置回 idle（reset 只能在 initialized 之后的状态调用）
@@ -147,6 +183,16 @@ export class AudioPlayerSlot {
     if (request.headers && Object.keys(request.headers).length > 0) {
       const source = media.createMediaSourceWithUrl(request.url, request.headers);
       await player.setMediaSource(source);
+    } else if (LocalFile.isLocalFileUrl(request.url)) {
+      // 本地文件：AVPlayer 不接受 file:// 地址（错误 401），要打开文件后按描述符交给它。
+      // 文件保持打开直到下一次加载或释放，播放期间播放器要用这个描述符
+      this.closeLocalFile();
+      this.localFile = LocalFile.open(request.url);
+      player.fdSrc = {
+        fd: this.localFile.fd,
+        offset: 0,
+        length: this.localFile.length,
+      };
     } else {
       player.url = request.url;
     }
@@ -205,6 +251,8 @@ export class AudioPlayerSlot {
     this.generation++;
     this.ready = false;
     this.bufferedMs = 0;
+    // 播放器即将清空音源，本地文件随之关闭
+    this.closeLocalFile();
     if (player === null) {
       return;
     }
@@ -231,11 +279,12 @@ export class AudioPlayerSlot {
   }
 
   /** 释放底层资源；实例不再可用。 */
-  async release(): Promise<void> {
-    const player = this.player;
-    this.player = null;
-    this.ready = false;
-    if (player !== null) {
+    async release(): Promise<void> {
+      const player = this.player;
+      this.player = null;
+      this.ready = false;
+      this.closeLocalFile();
+      if (player !== null) {
       try {
         await player.release();
       } catch (_e) {
@@ -269,10 +318,15 @@ export class AudioPlayerSlot {
     target: media.AVPlayerState,
     generation: number,
   ): Promise<void> {
-    return new Promise<void>((resolve, reject) => {
-      const cleanup = (): void => {
-        player.off('stateChange', onStateChange);
-      };
+      return new Promise<void>((resolve, reject) => {
+        // error 事件不改变状态，故除 stateChange 外还要盯住它，否则等待没有尽头
+        const onError = (message: string): void => {
+          fail(message);
+        };
+        const cleanup = (): void => {
+          player.off('stateChange', onStateChange);
+          this.errorWaiters = this.errorWaiters.filter(waiter => waiter !== onError);
+        };
       const fail = (message: string): void => {
         this.trace(`[AudioPlayer] waitStateAfter(${action} -> ${target}) FAILED: ${message}`);
         cleanup();
@@ -291,6 +345,12 @@ export class AudioPlayerSlot {
         }
       };
       player.on('stateChange', onStateChange);
+      // 错误可能在本操作开始之前就已经发生（例如设置地址后立即报错）：不再等下去
+      if (this.lastError !== null) {
+        fail(this.lastError);
+        return;
+      }
+      this.errorWaiters.push(onError);
       if (action === 'none') {
         // 只等待，不触发任何操作（例如设置地址后等待进入 initialized）
         return;
@@ -347,6 +407,51 @@ export class AudioPlayerSlot {
         return media.PlaybackSpeed.SPEED_FORWARD_3_00_X;
       default:
         return media.PlaybackSpeed.SPEED_FORWARD_1_00_X;
+    }
+  }
+}
+
+/**
+ * 本地文件工具：识别本地地址、打开文件并取出播放器需要的描述符与长度。
+ * AVPlayer 不接受 file:// 地址，只能通过 fdSrc 播放本地文件。
+ */
+export class LocalFile {
+  constructor(
+    public readonly fd: number,
+    public readonly length: number,
+  ) {}
+
+  /** 是否为指向本机文件的地址（file:// 开头） */
+  static isLocalFileUrl(url: string): boolean {
+    return url.startsWith('file://');
+  }
+
+  /** 把 file:// 地址还原为文件路径 */
+  static toPath(url: string): string {
+    let path = url.substring('file://'.length);
+    // 地址里的百分号编码（中文文件名等）要还原
+    try {
+      path = decodeURIComponent(path);
+    } catch (_e) {
+      // 不是合法的编码，按原样使用
+    }
+    return path;
+  }
+
+  /** 打开本地文件；失败时抛出异常，由调用方按加载失败处理 */
+  static open(url: string): LocalFile {
+    const path = LocalFile.toPath(url);
+    const file = fs.openSync(path, fs.OpenMode.READ_ONLY);
+    try {
+      const length = fs.statSync(path).size;
+      return new LocalFile(file.fd, length);
+    } catch (e) {
+      try {
+        fs.closeSync(file.fd);
+      } catch (_ignored) {
+        // 关闭失败时不再处理
+      }
+      throw e;
     }
   }
 }

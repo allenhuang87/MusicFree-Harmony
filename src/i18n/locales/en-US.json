@@ -1846,7 +1846,12 @@
         "playback": {
             "section": "Playback",
             "autoPlayWhenAppStart": "Resume playback on launch",
-            "mixWithOthers": "Allow playback with other apps",
+            "audioConcurrency": "When another app plays sound",
+            "audioConcurrencyOption": {
+                "interrupt": "Pause, then resume when it stops",
+                "duck": "Keep playing at lower volume",
+                "mix": "Play alongside other apps"
+            },
             "clickMusicInSearch": "Tapping a song in search results",
             "clickMusicInSearchOption": {
                 "playMusic": "Play that song",
@@ -1876,6 +1881,7 @@
             "dirStaleFiles": "Couldn't confirm that folder is clean (leftover download files may remain), so the switch was cancelled to avoid corrupting files — clear them manually and retry, or pick another location",
             "dirUnsupported": "Downloads aren't supported on this platform",
             "dirNeedsPermission": "File access permission is required to download into a folder you pick",
+            "dirFixedBySystem": "On this device, downloads are stored in the app's own folder. The location is managed by the system and can't be changed",
             "useCellularNetwork": "Download over mobile data",
             "useCellularNetworkHint": "When off, downloads wait for Wi-Fi",
             "quality": "Download quality",

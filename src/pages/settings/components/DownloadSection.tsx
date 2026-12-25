@@ -1,4 +1,6 @@
+import { ListItem } from '@/components/ui/ListItem';
 import { Section } from '@/components/ui/Section';
+import { Text } from '@/components/ui/Text';
 import { isDownloadSupported } from '@/core/download';
 import { localMusic, useAddDownloadsToLibrary } from '@/core/localMusic';
 import { useT } from '@/i18n';
@@ -51,15 +53,30 @@ export function DownloadSection(): ReactElement | null {
              * 目录放在分区最前：它决定「文件去哪了」，是用户最想先确认的一条；
              * 副标题给完整路径（不截断——用户要靠它去文件管理器里找歌）
              */}
-            <ActionRow
-                label={t('settings.download.dir')}
-                description={downloadDir.dir}
-                // busy 只播报给读屏，挡住连点要 disabled；两行各禁各的——
-                // 它们是两件事，共用一个标志会让点这一行时那一行也跟着变灰
-                busy={downloadDir.choosing}
-                disabled={downloadDir.choosing}
-                onPress={downloadDir.choose}
-            />
+            {downloadDir.canChoose ? (
+                <ActionRow
+                    label={t('settings.download.dir')}
+                    description={downloadDir.dir}
+                    // busy 只播报给读屏，挡住连点要 disabled；两行各禁各的——
+                    // 它们是两件事，共用一个标志会让点这一行时那一行也跟着变灰
+                    busy={downloadDir.choosing}
+                    disabled={downloadDir.choosing}
+                    onPress={downloadDir.choose}
+                />
+            ) : (
+                // 鸿蒙手机不能自选目录：改为如实说明，不响应点击。
+                // 不用 ActionRow——它是「动作行」，onPress 必填
+                <ListItem
+                    title={<Text>{t('settings.download.dir')}</Text>}
+                    subtitle={
+                        <Text size="md" color="textSecondary">
+                            {t('settings.download.dirFixedBySystem')}
+                        </Text>
+                    }
+                    accessibilityLabel={t('settings.download.dir')}
+                    accessibilityHint={t('settings.download.dirFixedBySystem')}
+                />
+            )}
             {downloadDir.isDefault ? null : (
                 <ActionRow
                     label={t('settings.download.dirReset')}
