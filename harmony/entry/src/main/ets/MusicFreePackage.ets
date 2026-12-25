@@ -22,12 +22,12 @@ import { KvTurboModule } from './turbomodule/KvTurboModule';
 import { NativeTimerTurboModule } from './turbomodule/NativeTimerTurboModule';
 import { NativeAudioEngineTurboModule } from './turbomodule/NativeAudioEngineTurboModule';
 import { NativeSystemTurboModule } from './turbomodule/NativeSystemTurboModule';
+import { NativeDownloadEngineTurboModule } from './turbomodule/NativeDownloadEngineTurboModule';
 import { NativeSharedStorageTurboModule } from './turbomodule/NativeSharedStorageTurboModule';
 import {
   NativeAppWidgetTurboModule,
   NativeArchiveTurboModule,
   NativeAudioTagsTurboModule,
-  NativeDownloadEngineTurboModule,
   NativeFloatingLyricTurboModule,
   NativeMediaLibraryTurboModule,
   NativeMediaScannerTurboModule,

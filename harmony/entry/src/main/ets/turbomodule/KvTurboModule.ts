@@ -92,6 +92,8 @@ export class KvTurboModule extends TurboModule implements Spec {
       store.deleteSync(PREFIX_STRING + key);
       store.deleteSync(PREFIX_NUMBER + key);
       store.deleteSync(PREFIX_BOOLEAN + key);
+      // 首选项默认只改内存，flush 才落盘；不 flush 时删除只在本次运行内有效，应用重启后记录会重新出现
+      store.flush();
     } catch (e) {
       this.logError('remove', e);
     }

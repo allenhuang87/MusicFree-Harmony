@@ -4,7 +4,7 @@
  * 队列、并发、间隔、音源解析、registry、脱敏 tag 与通知文案由 core 负责
  * 业务代码统一从 `@/native/downloadEngine` 使用引擎，禁止直接 import `./specs`
  */
-import { os } from '@/infra/device';
+import { NativeEventEmitter, type EventSubscription } from 'react-native';
 
 import Native from './specs/NativeDownloadEngine';
 
@@ -127,6 +127,41 @@ export enum NotificationAction {
 export type Unsubscribe = () => void;
 
 /**
+ * 订阅引擎事件，兼容两种约定：
+ * - Codegen 的 EventEmitter 属性（Android / iOS / 单元测试的 mock）：直接调用并返回退订函数；
+ * - 鸿蒙：`Native.onXxx` 这类属性不存在，原生模块改为实现 addListener / removeListeners，
+ *   JS 用 NativeEventEmitter 按事件名订阅（事件名去掉 on 前缀），与 audioEngine 的做法一致。
+ */
+type RuntimeWithEmitter = typeof globalThis & {
+    __musicFreeDownloadEventEmitter?: NativeEventEmitter;
+};
+
+function subscribe<T>(
+    pick: (native: NonNullable<typeof Native>) => unknown,
+    eventName: string,
+    cb: (payload: T) => void,
+): Unsubscribe {
+    const native = required();
+    const codegenEmitter = pick(native) as
+        | ((listener: (payload: T) => void) => EventSubscription)
+        | undefined;
+    if (typeof codegenEmitter === 'function') {
+        return codegenEmitter(cb).remove;
+    }
+    const runtime = globalThis as RuntimeWithEmitter;
+    const nativeEmitter =
+        runtime.__musicFreeDownloadEventEmitter ??
+        (runtime.__musicFreeDownloadEventEmitter = new NativeEventEmitter(
+            native as unknown as {
+                addListener: (eventName: string) => void;
+                removeListeners: (count: number) => void;
+            },
+        ));
+    const subscription = nativeEmitter.addListener(eventName, cb);
+    return () => subscription.remove();
+}
+
+/**
  * 活动任务快照：以 spec 为字段单一真相源，仅将跨桥的 `state` 裸 string 回填为 enum
  */
 export type ActiveDownload = Omit<SpecActiveDownload, 'state'> & {
@@ -167,18 +202,17 @@ export type DownloadRequest = Omit<SpecDownloadRequest, 'conflictStrategy'> & {
 };
 
 /**
- * 当前平台是否提供下载引擎；目前仅 Android 实现，core/UI 据此隐藏不支持平台的入口
+ * 当前平台是否提供下载引擎；Android 与鸿蒙已实现，core/UI 据此隐藏不支持平台的入口
  *
- * 鸿蒙版的注意点：RNOH 上，原生模块只要有 codegen 包装却没有 ArkTS 实现，JS 在取模块时就会抛出致命错误
- * （`TurboModuleRegistry.get()` 来不及返回 null）。因此鸿蒙原生侧为尚未实现的模块提供了存根实现
- * （见 harmony/entry/src/main/ets/turbomodule/UnimplementedStubTurboModules.ts），模块对象存在、但不代表功能可用。
- * 故这里不能只看 Native 是否为 null，还要排除鸿蒙——否则界面会显示下载入口，点下去只会报错。
+ * 鸿蒙版：原生侧最初只有占位实现（模块对象存在、但不代表功能可用），故曾在这里整体排除鸿蒙。
+ * 现在 harmony/entry/src/main/ets/turbomodule/NativeDownloadEngineTurboModule.ts 已提供真实实现，
+ * 鸿蒙不再排除；原生模块不存在时仍然视为不支持。
  */
-export const isDownloadEngineSupported = Native != null && os !== 'harmony';
+export const isDownloadEngineSupported = Native != null;
 
 // 守卫：不支持的平台在调用时立即报错，避免等待永不到达的事件
 function required(): NonNullable<typeof Native> {
-    if (Native == null || os === 'harmony') {
+    if (Native == null) {
         throw new Error('[DownloadEngine] 下载在当前平台不可用');
     }
     return Native;
@@ -240,55 +274,48 @@ export const downloadEngine = {
 
     // —— 事件：回填 typed payload，并返回退订函数 ——
 
-    onBegin: (cb: (e: DownloadBeginEvent) => void): Unsubscribe => {
-        const sub = required().onBegin(e =>
+    onBegin: (cb: (e: DownloadBeginEvent) => void): Unsubscribe =>
+        subscribe<SpecBeginEvent>(
+            n => n.onBegin, 'downloadBegin', e =>
             cb({ ...e, disposition: e.disposition as DownloadDisposition }),
-        );
-        return () => sub.remove();
-    },
+        ),
 
-    onProgress: (cb: (e: DownloadProgressEvent) => void): Unsubscribe => {
-        const sub = required().onProgress(cb);
-        return () => sub.remove();
-    },
+    onProgress: (cb: (e: DownloadProgressEvent) => void): Unsubscribe =>
+        subscribe<DownloadProgressEvent>(
+            n => n.onProgress, 'downloadProgress', cb),
 
-    onFinalizing: (cb: (e: DownloadFinalizingEvent) => void): Unsubscribe => {
-        const sub = required().onFinalizing(cb);
-        return () => sub.remove();
-    },
+    onFinalizing: (cb: (e: DownloadFinalizingEvent) => void): Unsubscribe =>
+        subscribe<DownloadFinalizingEvent>(
+            n => n.onFinalizing, 'downloadFinalizing', cb),
 
-    onComplete: (cb: (e: DownloadCompleteEvent) => void): Unsubscribe => {
-        const sub = required().onComplete(cb);
-        return () => sub.remove();
-    },
+    onComplete: (cb: (e: DownloadCompleteEvent) => void): Unsubscribe =>
+        subscribe<DownloadCompleteEvent>(
+            n => n.onComplete, 'downloadComplete', cb),
 
-    onError: (cb: (e: DownloadErrorEvent) => void): Unsubscribe => {
-        const sub = required().onError(e =>
+    onError: (cb: (e: DownloadErrorEvent) => void): Unsubscribe =>
+        subscribe<SpecErrorEvent>(
+            n => n.onError, 'downloadError', e =>
             cb({
                 ...e,
                 code: e.code as DownloadErrorCode,
                 phase: e.phase as DownloadPhase,
             }),
-        );
-        return () => sub.remove();
-    },
+        ),
 
-    onCanceled: (cb: (e: DownloadCanceledEvent) => void): Unsubscribe => {
-        const sub = required().onCanceled(cb);
-        return () => sub.remove();
-    },
+    onCanceled: (cb: (e: DownloadCanceledEvent) => void): Unsubscribe =>
+        subscribe<DownloadCanceledEvent>(
+            n => n.onCanceled, 'downloadCanceled', cb),
 
-    onPaused: (cb: (e: DownloadPausedEvent) => void): Unsubscribe => {
-        const sub = required().onPaused(cb);
-        return () => sub.remove();
-    },
+    onPaused: (cb: (e: DownloadPausedEvent) => void): Unsubscribe =>
+        subscribe<DownloadPausedEvent>(
+            n => n.onPaused, 'downloadPaused', cb),
 
     onNotificationAction: (
         cb: (e: NotificationActionEvent) => void,
-    ): Unsubscribe => {
-        const sub = required().onNotificationAction(e =>
-            cb({ ...e, action: e.action as NotificationAction }),
-        );
-        return () => sub.remove();
-    },
+    ): Unsubscribe =>
+        subscribe<SpecNotificationActionEvent>(
+            n => n.onNotificationAction,
+            'notificationAction',
+            e => cb({ ...e, action: e.action as NotificationAction }),
+        ),
 };

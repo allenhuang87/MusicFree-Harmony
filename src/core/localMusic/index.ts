@@ -322,8 +322,8 @@ export class LocalMusic implements ILocalMusic {
     openPermissionSettings(): Promise<void> {
         return openStorageSettings();
     }
-    requestFileWriteAccess(): Promise<StorageAccessStatus> {
-        return requestStorageWriteAccess();
+    requestFileWriteAccess(path?: string): Promise<StorageAccessStatus> {
+        return requestStorageWriteAccess(path);
     }
 
     // —— 扫描 ——
@@ -565,7 +565,9 @@ export class LocalMusic implements ILocalMusic {
         //（下次扫描按盘上实际内容重建时自会清掉），也不误删刚落地的新条目
         const after = getLibrary();
         const mine = result.succeeded.filter(
-            t => after.files[t.path] === t.meta,
+            // 删前就不在库里的文件没有「被新文件顶替」的问题，照常计入：
+            // 否则删它不会通知订阅方，下载记录会留下一条指不到文件的条目
+            t => t.meta === undefined || after.files[t.path] === t.meta,
         );
         // 主删除收尾（清锚点、摘库、广播）必须在同一同步块内紧跟 after 快照完成：
         // 中间一旦插入 await，刚腾出的路径可能被并发完成的下载重新占用，迟到的广播会误摘新记录

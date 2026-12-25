@@ -241,8 +241,11 @@ export interface ILocalMusic {
     requestPermission(): Promise<StorageAccessStatus>;
     /** 打开系统设置页：≤10 权限被永久拒绝（blocked）后的授予入口 */
     openPermissionSettings(): Promise<void>;
-    /** 请求写权限（删原文件用）：R+ 复用全文件访问 / ≤10 请求 WRITE（同 READ 组、通常静默 granted） */
-    requestFileWriteAccess(): Promise<StorageAccessStatus>;
+    /**
+     * 请求写权限（删原文件用）：R+ 复用全文件访问 / ≤10 请求 WRITE（同 READ 组、通常静默 granted）
+     * 鸿蒙按 `path` 判断：文件在应用自己的文件目录下时无需权限、直接视为已授权
+     */
+    requestFileWriteAccess(path?: string): Promise<StorageAccessStatus>;
 
     /** 按当前 ScanSettings 启动扫描（分配 scanId、订阅进度、分批增量合并、落库、发 atom） */
     startScan(): void;

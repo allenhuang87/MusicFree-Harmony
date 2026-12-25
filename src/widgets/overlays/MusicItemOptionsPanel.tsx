@@ -242,9 +242,20 @@ function MusicItemOptionsPanelView({
             return;
         }
         const ref = { platform: item.platform, id: item.id };
+        // 删哪一份文件取决于用户是从哪个集合点进来的：
+        // 下载页「已完成」那一行代表的是**下载记录里的那个文件**；而按 ref 让本地库反查
+        // 给的是「代表文件」（同身份多副本里体积最大那份）——用户若把下载好的文件复制过
+        // 别处，两者就不是同一个，照 ref 删会删掉他自己那份副本
+        const downloadedPath =
+            source.kind === 'downloaded'
+                ? download.getDownloaded(ref)?.file.path
+                : undefined;
         try {
-            // 删原文件需写权限：≤10 请求 WRITE（同 READ 组通常静默 granted）；R+ 复用全文件访问
-            const perm = await localMusic.requestFileWriteAccess();
+            // 删原文件需写权限：≤10 请求 WRITE（同 READ 组通常静默 granted）；R+ 复用全文件访问；
+            // 鸿蒙按文件位置判断，故先定下要删的文件再问权限
+            const perm = await localMusic.requestFileWriteAccess(
+                downloadedPath,
+            );
             if (perm !== 'granted') {
                 if (perm === 'blocked') {
                     const go = await showConfirmDialog({
@@ -269,14 +280,6 @@ function MusicItemOptionsPanelView({
                 }
                 return;
             }
-            // 删哪一份文件取决于用户是从哪个集合点进来的：
-            // 下载页「已完成」那一行代表的是**下载记录里的那个文件**；而按 ref 让本地库反查
-            // 给的是「代表文件」（同身份多副本里体积最大那份）——用户若把下载好的文件复制过
-            // 别处，两者就不是同一个，照 ref 删会删掉他自己那份副本
-            const downloadedPath =
-                source.kind === 'downloaded'
-                    ? download.getDownloaded(ref)?.file.path
-                    : undefined;
             const report = downloadedPath
                 ? await localMusic.deleteFilesAt([downloadedPath])
                 : await localMusic.deleteFiles([ref]);

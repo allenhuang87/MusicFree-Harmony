@@ -21,7 +21,6 @@ import type { TurboModuleContext } from '@rnoh/react-native-openharmony/ts';
 import type { NativeAppWidget } from '../codegen/generated/turboModules/NativeAppWidget';
 import type { NativeArchive } from '../codegen/generated/turboModules/NativeArchive';
 import type { NativeAudioTags } from '../codegen/generated/turboModules/NativeAudioTags';
-import type { NativeDownloadEngine } from '../codegen/generated/turboModules/NativeDownloadEngine';
 import type { NativeFloatingLyric } from '../codegen/generated/turboModules/NativeFloatingLyric';
 import type { NativeMediaLibrary } from '../codegen/generated/turboModules/NativeMediaLibrary';
 import type { NativeMediaScanner } from '../codegen/generated/turboModules/NativeMediaScanner';
@@ -126,45 +125,6 @@ export class NativeAudioTagsTurboModule extends UnsupportedTurboModule implement
 
   extractPrimaryCover(_fileLocation: string, _destPath: string): Promise<NativeAudioTags.CoverExtractResult> {
     return this.reject('extractPrimaryCover');
-  }
-}
-
-export class NativeDownloadEngineTurboModule extends UnsupportedTurboModule implements NativeDownloadEngine.Spec {
-  public static readonly NAME = 'NativeDownloadEngine';
-  protected getModuleName(): string {
-    return NativeDownloadEngineTurboModule.NAME;
-  }
-
-  setup(_options: NativeDownloadEngine.DownloadSetupOptions): Promise<void> {
-    return this.reject('setup');
-  }
-
-  start(_request: NativeDownloadEngine.DownloadRequest): Promise<NativeDownloadEngine.StartAck> {
-    return this.reject('start');
-  }
-
-  pause(_taskId: string): Promise<void> {
-    return this.reject('pause');
-  }
-
-  cancel(_taskId: string): Promise<void> {
-    return this.reject('cancel');
-  }
-
-  getActiveTasks(): Promise<NativeDownloadEngine.ActiveDownload[]> {
-    return this.reject('getActiveTasks');
-  }
-
-  getUnackedCompletions(): Promise<NativeDownloadEngine.CompletionReceipt[]> {
-    return this.reject('getUnackedCompletions');
-  }
-
-  ackCompletion(_taskId: string): void {}
-
-  setNotificationContext(_context: NativeDownloadEngine.NotificationContext): void {}
-
-  cleanupOrphans(_downloadRoot: string, _liveStagingKeys: string[]): Promise<number> {
-    return this.reject('cleanupOrphans');
   }
 }
 
