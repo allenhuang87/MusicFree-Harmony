@@ -30,7 +30,6 @@ import { getAnimationConfig } from '../animations/AnimationHandler';
 import { AnimateCallback, AnimationDefinition, CustomTransitionCoordinator } from '../animations/CustomTransition';
 import { SafeAreaInsets } from '../utils/SafeAreaInsets';
 import { RNSScreen } from './RNSScreen';
-
 export type RNSScreenStackDescriptor = Descriptor<"RNSScreenStack", RNC.RNSScreenStack.Props>
 
 @Component
@@ -116,6 +115,61 @@ export struct RNSScreenStack {
         }
         if (indexesToRemove.length > 0) {
           this.stackController.removeByIndexes(indexesToRemove.sort((a, b) => b - a));
+        }
+        return false;
+      }
+    }
+
+    // 修正（鸿蒙版 MusicFree）：返回时，被冻结的底层页面（如首页）重新回到名单，名单第一项随之改变
+    //（[榜单, 详情] → [首页, 榜单]）。上游遇到「第一项不同」就清空整个页面栈再逐页重建，
+    // 而此时返回动画正在显示榜单页——它被当场销毁，取而代之的是内容尚未就绪的新页面，
+    // 表现为返回时全屏空白且持续一段时间。
+    // 这里改为：名单中「除去缺失的前几页」后，其余页面都已在原生栈中且顺序一致时，不清空、不重建——
+    // 只把缺失的页面补回栈底，并调整到名单要求的顺序，全程不带动画。
+    // 原生栈里原有的页面（正在显示的榜单页）自始至终不被销毁，因此不会出现空白。
+    if (differentElementIndex === 0 && newChildren.length > 1) {
+      const nativeStack: string[] = this.stackController.getAllPathName();
+      // 缺失的页面 = 名单里有、原生栈里没有的
+      const missing = newChildren.filter(tag => nativeStack.indexOf(tag.toString()) === -1);
+      // 保留的页面 = 名单里已有、应留在原生栈中的
+      const kept = newChildren.filter(tag => nativeStack.indexOf(tag.toString()) !== -1);
+      // 保留的页面必须正好是原生栈的前几页（同样的页面、同样的顺序）。
+      // 原生栈在其后多出的页面（如返回时尚未移除的详情页）可以一并移除，不必因此整体重建。
+      const keptIsNativePrefix = kept.length > 0 &&
+        kept.every((tag, index) => tag.toString() === nativeStack[index]);
+      if (keptIsNativePrefix && missing.length > 0) {
+        // 首选：一次性设置整个页面栈（不带动画）。已在栈中的页面带上其系统编号即可原样保留，
+        // 不会被重建，也不会经历「被推到顶部再挪下去」——那种做法会让系统把它当成刚打开的页面，
+        // 之后返回到它时出现一瞬空白。缺失的页面不带编号，系统将其作为新页面按指定位置创建。
+        // setPathStack 自 API 19 起提供；工程最低支持 API 13，故先判断能否使用，不能时退回逐页操作。
+        //
+        // 返回时名单可能先于系统的返回处理到达，此时原生栈里还留有正在离开的页面（如详情页）。
+        // 它不在新名单中，故不会被放进新的页面栈——系统随后会自行结束该页的离开过程。
+        // 名单在一次返回中只上报一次，所以这里必须一次处理到位，不能推迟到下一次。
+        const canSetPathStack = canIUse('SystemCapability.ArkUI.ArkUI.Full') &&
+          typeof this.stackController.setPathStack === 'function';
+        if (canSetPathStack) {
+          const current = this.stackController.getPathStack();
+          const next: NavPathInfo[] = [];
+          for (const tag of newChildren) {
+            const name = tag.toString();
+            const existing = current.find(info => info.name === name);
+            // 已在栈中的页面沿用其系统编号（保留该页面）；缺失的页面不带编号（新建）
+            next.push(existing ? { name: name, navDestinationId: existing.navDestinationId } as NavPathInfo
+              : { name: name } as NavPathInfo);
+          }
+          this.stackController.setPathStack(next, false);
+          return false;
+        }
+        // 退路（系统低于 API 19）：补回缺失的页面（不带动画），再把原有的页面按名单顺序逐一移到最上面（不带动画）
+        for (const tag of missing) {
+          this.stackController.pushPathByName(tag.toString(), null, false)
+        }
+        for (const tag of kept) {
+          const index = this.stackController.getAllPathName().indexOf(tag.toString());
+          if (index >= 0) {
+            this.stackController.moveIndexToTop(index, false)
+          }
         }
         return false;
       }
