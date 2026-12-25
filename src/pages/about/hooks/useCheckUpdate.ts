@@ -74,6 +74,11 @@ export function useCheckUpdate(): {
                 if (result.kind === 'available') {
                     return showRelease(result.release);
                 }
+                // 当前平台没有配置发布清单：如实说明，不当作「检查失败」让用户误以为是网络问题
+                if (result.kind === 'unsupported') {
+                    showToast(t('about.update.unsupported'));
+                    return undefined;
+                }
                 showToast(
                     result.kind === 'upToDate'
                         ? t('about.update.upToDate')

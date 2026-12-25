@@ -12,7 +12,7 @@
 import axios from 'axios';
 import { compareVersions, validateStrict } from 'compare-versions';
 
-import { appVersion } from '@/infra/device';
+import { appVersion, os } from '@/infra/device';
 import { getObject, getOrCreateMMKV, setObject } from '@/infra/storage';
 import { httpHostOf } from '@/utils/url';
 
@@ -50,11 +50,16 @@ export function splitChangeLogTag(line: string): {
     return tag && text ? { tag, text } : { tag: null, text: line };
 }
 
-/** 检查结果：区分「已最新」与「取不到清单」，前者是结论、后者是失败 */
+/**
+ * 检查结果：区分「已最新」与「取不到清单」，前者是结论、后者是失败。
+ * `unsupported` 表示当前平台没有配置发布清单（见 HARMONY_RELEASE_MANIFEST_URLS）：
+ * 既不是最新、也不是失败——没有可检查的来源，界面应如实说明而不是报「检查失败」
+ */
 export type UpdateCheckResult =
     | { kind: 'upToDate' }
     | { kind: 'available'; release: AppRelease }
-    | { kind: 'failed' };
+    | { kind: 'failed' }
+    | { kind: 'unsupported' };
 
 /** 更新检查端口：UX 经此发起；由 app/container 注入实现 */
 export interface IAppUpdate {
@@ -77,12 +82,25 @@ const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 /**
  * 清单镜像，全部问一遍
  * 同一份文件的多个投递渠道，多源只为绕开网络封锁，不是多个发布源
+ *
+ * 这是**安卓版**的发布清单。鸿蒙版是移植作品，有自己的发布渠道，不从这里检查更新：
+ * 否则原项目发新版时，鸿蒙版会收到提示，但下载到的是安卓安装包，在鸿蒙上装不了
  */
-const RELEASE_MANIFEST_URLS = [
+const ANDROID_RELEASE_MANIFEST_URLS = [
     'https://gitee.com/maotoumao/MusicFree/raw/master/release/version.json',
     'https://raw.githubusercontent.com/maotoumao/MusicFree/master/release/version.json',
     'https://cdn.jsdelivr.net/gh/maotoumao/MusicFree@master/release/version.json',
 ] as const;
+
+/**
+ * 鸿蒙版的发布清单地址。**暂未提供**（预留）：鸿蒙版有了自己的发布渠道后，
+ * 在这里填上版本信息文件的 https 地址即可，检查更新的其余逻辑无需改动。
+ */
+const HARMONY_RELEASE_MANIFEST_URLS: readonly string[] = [];
+
+/** 当前平台使用的发布清单地址 */
+const RELEASE_MANIFEST_URLS: readonly string[] =
+    os === 'harmony' ? HARMONY_RELEASE_MANIFEST_URLS : ANDROID_RELEASE_MANIFEST_URLS;
 
 /** 单源超时（ms）：连不上就尽快放弃，别让用户对着转圈等三次 TCP 超时 */
 const REQUEST_TIMEOUT_MS = 8000;
@@ -171,6 +189,10 @@ export class AppUpdate implements IAppUpdate {
     #checkInFlight: Promise<UpdateCheckResult> | undefined;
 
     check(): Promise<UpdateCheckResult> {
+        // 没有配置发布清单：没有可检查的来源。不发请求、不记「上次检查时间」
+        if (RELEASE_MANIFEST_URLS.length === 0) {
+            return Promise.resolve({ kind: 'unsupported' });
+        }
         if (!this.#checkInFlight) {
             try {
                 setObject(this.#store, LAST_CHECK_AT_KEY, Date.now());

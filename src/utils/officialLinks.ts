@@ -1,6 +1,9 @@
 /**
  * MusicFree 与作者的官方地址：全部是编译期常量，不来自用户输入或插件
  * 「关于」页与其浮层共用，故落在叶子层而非页面私有
+ *
+ * 鸿蒙版是移植作品，自己的地址见下方 harmonyLinks；officialLinks 仍指向**原项目**，
+ * 用于开源许可、二次开发约定等必须保留出处的地方
  */
 export const officialLinks = {
     /** 官方网站：下载、使用说明、插件开发、常见问题 */
@@ -19,4 +22,12 @@ export const officialLinks = {
     /** QQ 频道：只在「开发者的话」原文里作为内联链接出现 */
     qqChannel:
         'https://qun.qq.com/qqweb/qunpro/share?_wv=3&_wwv=128&appChannel=share&inviteCode=1XgzeY8LfIa&businessType=9&from=246610&biz=ka&mainSourceId=share&subSourceId=others&jumpsource=shorturl',
+} as const;
+
+/** 鸿蒙版（移植作品）自己的地址：编译期常量 */
+export const harmonyLinks = {
+    /** 鸿蒙版代码仓库 */
+    repository: 'https://github.com/allenhuang87/MusicFree-Harmony',
+    /** 鸿蒙版 Issue 区：报问题的去处 */
+    issues: 'https://github.com/allenhuang87/MusicFree-Harmony/issues',
 } as const;

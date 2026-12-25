@@ -30,6 +30,7 @@ import {
 } from '@/design';
 import { localeAtom, LOCALE_NAMES, t, useT } from '@/i18n';
 import { appVersion } from '@/infra/device';
+import { APP_NAME } from '@/infra/appName';
 import systemGates from '@/infra/systemGates';
 import { useSleepTimerSummary } from '@/widgets/hooks/useSleepTimerSummary';
 import { showLanguagePicker } from '@/widgets/overlays/languagePicker';
@@ -240,7 +241,7 @@ export function DrawerContent(props: DrawerContentComponentProps) {
                 >
                     <View style={styles.brand}>
                         <Text size="2xl" weight="bold">
-                            MusicFree
+                            {APP_NAME}
                         </Text>
                     </View>
 

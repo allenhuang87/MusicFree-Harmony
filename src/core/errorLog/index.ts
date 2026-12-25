@@ -12,6 +12,7 @@
  *
  * 全程 best-effort：这是出错之后才跑的代码，自己再抛一次只会把原始错误盖掉
  */
+import { APP_NAME } from '@/infra/appName';
 import { getInstallationId } from '@/infra/installationId';
 import { navigationRef } from '@/infra/navigation';
 import { getObject, getOrCreateMMKV, setObject } from '@/infra/storage';
@@ -256,7 +257,7 @@ export class ErrorLog implements IErrorLog {
         const env = this.#env;
         const repeat = record.count > 1 ? ` · 发生 ${record.count} 次` : '';
         const lines = [
-            'MusicFree 错误报告',
+            `${APP_NAME} 错误报告`,
             `版本 ${env.appVersion} (${env.buildNumber}) · ${env.os} ${env.osVersion} · ${env.deviceModel}`,
             `设备标识 ${safeInstallationId()}`,
             `时间 ${new Date(record.lastAt).toISOString()}`,

@@ -5,6 +5,7 @@
  * - 缓存：RN Image 只有内存缓存，没有磁盘缓存；封面等大图的流量会随应用重启重新产生
  * - 占位：placeholder 只支持本地图 / require，不支持 blurhash
  * - 淡入：由这里的 Animated 实现（对应 expo-image 的 transition）
+ * - 铺满方式：图片用宽高 100% 而不是绝对定位贴四边，原因见下方 styles.fill 的说明（鸿蒙上绝对定位的图片会溢出容器）
  * 展示原语、主题无关；尺寸由调用方经 style 决定（如 markdown 图片撑满正文宽）
  */
 import { useCallback, useRef } from 'react';
@@ -65,8 +66,17 @@ const RESIZE_MODE: Record<
 };
 
 const styles = StyleSheet.create({
-    // 四边贴 0 即铺满父容器（父容器由调用方的 style 定尺寸）
-    fill: StyleSheet.absoluteFill,
+    /**
+     * 铺满父容器（父容器由调用方的 style 定尺寸）
+     *
+     * 用宽高 100%，不用 StyleSheet.absoluteFill：鸿蒙上绝对定位（四边贴 0）的图片不受父容器
+     * 边界的约束，会按图片自身的像素尺寸显示并溢出到容器之外。表现如：关于页的应用图标
+     * 撑到约 140dp 并盖住旁边的名称与版本号、作者头像被拉成宽条。安卓上两种写法效果相同。
+     */
+    fill: {
+        width: '100%',
+        height: '100%',
+    },
 });
 
 /**

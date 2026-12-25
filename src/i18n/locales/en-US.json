@@ -1500,7 +1500,8 @@
         "update": {
             "check": "Check for updates",
             "upToDate": "You're on the latest version",
-            "checkFailed": "Update check failed, try again later"
+            "checkFailed": "Update check failed, try again later",
+            "unsupported": "Online updates are not available for this edition yet"
         },
         "website": "Website",
         "repository": "Source code",
@@ -1513,6 +1514,13 @@
             "externalLinkHint": "Opens in another app",
             "qrCodeHint": "Double tap to show the QR code",
             "detailHint": "Double tap to read the full text"
+        },
+        "harmony": {
+            "authorName": "Allen",
+            "wordsTitle": "About the HarmonyOS edition",
+            "wordsBody": "This edition is a port of the open-source app **MusicFree** for HarmonyOS. **It is not for commercial use.**\n\n- Original author: **maotoumao**; the original project is open source under AGPL-3.0\n- This port follows the same license: the source code is public and free to use for learning and sharing\n- Neither this app nor any derivative may be used commercially\n\n**This app is still being improved.** If you run into a problem or have a suggestion, please report it on GitHub:/n[{repo}]({repo})/n/nThanks to the original author for open-sourcing the project, and to everyone who uses it and reports issues.",
+            "termsTitle": "Open source & porting notes",
+            "termsBody": "**This app is a port of the open-source project MusicFree.**\n\nMusicFree was created by **maotoumao** and is open source under **AGPL-3.0**. This HarmonyOS edition is a port of it:/n/n1. It follows AGPL-3.0: the source code is public and may be inspected, modified and redistributed\n2. Redistributed derivatives must likewise be open source, free, and under AGPL-3.0\n3. No commercial use\n4. Keep the original project and its author credited\n\nThis app is for learning and personal use only and provides no audio content. You are responsible for how you use it.\n\nSource code and issue tracker for this edition: [{repo}]({repo})"
         }
     },
     "backupRestore": {

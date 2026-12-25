@@ -2,6 +2,7 @@ import { useNavigation } from '@react-navigation/native';
 import { useEffect } from 'react';
 import { Linking, ScrollView, StyleSheet } from 'react-native';
 
+import appIconSource from '@/assets/images/app-icon.png';
 import authorAvatarSource from '@/assets/images/author-avatar.jpg';
 import { AppBar } from '@/components/layout/AppBar';
 import { PaperPane } from '@/components/layout/PaperPane';
@@ -13,12 +14,14 @@ import { ListItem } from '@/components/ui/ListItem';
 import { Section } from '@/components/ui/Section';
 import { Text } from '@/components/ui/Text';
 import { errorLog, useErrorRecords } from '@/core/errorLog';
+import { os } from '@/infra/device';
 import { layout, radius, space } from '@/design';
 import { useBackAction } from '@/hooks/useBackAction';
 import { useContentColumn } from '@/hooks/useContentColumn';
 import { useT } from '@/i18n';
-import { officialLinks } from '@/utils/officialLinks';
+import { harmonyLinks, officialLinks } from '@/utils/officialLinks';
 import { showDeveloperWordsPanel } from '@/widgets/overlays/DeveloperWordsPanel';
+import { showInfoPanel } from '@/widgets/overlays/InfoPanel';
 import { showOfficialAccountPanel } from '@/widgets/overlays/OfficialAccountPanel';
 import { showRedistributionTermsPanel } from '@/widgets/overlays/RedistributionTermsPanel';
 import { showThirdPartyLicensesPanel } from '@/widgets/overlays/ThirdPartyLicensesPanel';
@@ -35,10 +38,15 @@ const LICENSE_SPDX_ID = 'AGPL-3.0-only';
 /**
  * 关于页：先说清这是谁做的、怎么找他，再给报障、官方渠道与协议条款的入口
  * 页面上的每个链接都是编译期常量，故直接打开浏览器，不弹「谨防钓鱼」确认
+ *
+ * 鸿蒙版是原项目的移植作品，署名与说明不同（Allen，无公开渠道）：
+ * 作者 / 开发者的话 / 反馈 / 官方渠道 / 开源与条款 各处按 harmony 分支切换，安卓版内容不变
  */
 export default function AboutScreen() {
     const t = useT();
     const back = useBackAction();
+    // 鸿蒙版是原项目的移植作品：署名、渠道与说明均与安卓版不同，随平台切换（见各处的 harmony 分支）
+    const harmony = os === 'harmony';
     // 平板：整页是一次线性阅读，限阅读宽（手机 undefined，样式原样）
     const column = useContentColumn('reading');
     const navigation = useNavigation();
@@ -80,6 +88,23 @@ export default function AboutScreen() {
                     <AppIdentity />
 
                     <Section title={t('about.section.author')}>
+                    {harmony ? (
+                        // 鸿蒙版：移植者署名。没有公众号 / B 站 / 小红书等渠道，也不沿用原作者的头像
+                        <ListItem
+                            leading={
+                                <Image
+                                    source={appIconSource}
+                                    style={styles.avatar}
+                                />
+                            }
+                            title={
+                                <Text size="lg" weight="bold">
+                                    {t('about.harmony.authorName')}
+                                </Text>
+                            }
+                            dense
+                        />
+                    ) : (
                         <ListItem
                             leading={
                                 <Image
@@ -95,6 +120,8 @@ export default function AboutScreen() {
                             // 头像 40 + 上下 8 = 56，与其余行等高；默认的 12 会撑到 64
                             dense
                         />
+                    )}
+                    {harmony ? null : (
                         <ChannelChipRow>
                             <ChannelChip
                                 icon="brand-wechat"
@@ -123,19 +150,33 @@ export default function AboutScreen() {
                                 )}
                             />
                         </ChannelChipRow>
-                        <ListItem
-                            title={
-                                <Text>{t('about.author.developerWords')}</Text>
-                            }
-                            trailing={detailIcon}
-                            trailingInline
-                            dense
-                            onPress={() => {
+                    )}
+                    <ListItem
+                        title={
+                            <Text>
+                                {harmony
+                                    ? t('about.harmony.wordsTitle')
+                                    : t('about.author.developerWords')}
+                            </Text>
+                        }
+                        trailing={detailIcon}
+                        trailingInline
+                        dense
+                        onPress={() => {
+                            if (harmony) {
+                                showInfoPanel({
+                                    title: t('about.harmony.wordsTitle'),
+                                    body: t('about.harmony.wordsBody', {
+                                        repo: harmonyLinks.repository,
+                                    }),
+                                }).catch(() => {});
+                            } else {
                                 showDeveloperWordsPanel().catch(() => {});
-                            }}
-                            accessibilityHint={t('about.a11y.detailHint')}
-                        />
-                    </Section>
+                            }
+                        }}
+                        accessibilityHint={t('about.a11y.detailHint')}
+                    />
+                </Section>
 
                     <Section title={t('about.section.feedback')}>
                         <ListItem
@@ -159,44 +200,94 @@ export default function AboutScreen() {
                             trailingInline
                             onPress={() => navigation.navigate('ErrorLog')}
                         />
-                        <ListItem
-                            title={<Text>{t('about.issue')}</Text>}
-                            subtitle={
-                                <Text size="sm" color="textSecondary">
-                                    {t('about.issueChannel')}
-                                </Text>
-                            }
-                            trailing={externalLinkIcon}
-                            trailingInline
-                            onPress={() => openLink(officialLinks.issues)}
-                            accessibilityHint={t('about.a11y.externalLinkHint')}
-                        />
-                        <ListItem
-                            title={
-                                <Text>
-                                    {t('about.channel.officialAccount')}
-                                </Text>
-                            }
-                            subtitle={
-                                <Text size="sm" color="textSecondary">
-                                    {t('about.channel.officialAccountName')}
-                                </Text>
-                            }
-                            trailing={
-                                <Icon
-                                    name="qr-code"
-                                    size="md"
-                                    color="textDisabled"
+                        {/* 鸿蒙版自己的反馈去处：移植版的 Issue 区与代码仓库 */}
+                        {harmony ? (
+                            <>
+                                <ListItem
+                                    title={<Text>{t('about.issue')}</Text>}
+                                    subtitle={
+                                        <Text size="sm" color="textSecondary">
+                                            {t('about.issueChannel')}
+                                        </Text>
+                                    }
+                                    trailing={externalLinkIcon}
+                                    trailingInline
+                                    onPress={() => openLink(harmonyLinks.issues)}
+                                    accessibilityHint={t(
+                                        'about.a11y.externalLinkHint',
+                                    )}
                                 />
-                            }
-                            trailingInline
-                            onPress={() => {
-                                showOfficialAccountPanel().catch(() => {});
-                            }}
-                            accessibilityHint={t('about.a11y.qrCodeHint')}
-                        />
+                                <ListItem
+                                    title={<Text>{t('about.repository')}</Text>}
+                                    subtitle={
+                                        <Text size="sm" color="textSecondary">
+                                            {harmonyLinks.repository}
+                                        </Text>
+                                    }
+                                    trailing={externalLinkIcon}
+                                    trailingInline
+                                    onPress={() =>
+                                        openLink(harmonyLinks.repository)
+                                    }
+                                    accessibilityHint={t(
+                                        'about.a11y.externalLinkHint',
+                                    )}
+                                />
+                            </>
+                        ) : null}
+                        {/* 安卓版：原作者的 Issue 区与公众号 */}
+                        {harmony ? null : (
+                            <>
+                                <ListItem
+                                    title={<Text>{t('about.issue')}</Text>}
+                                    subtitle={
+                                        <Text size="sm" color="textSecondary">
+                                            {t('about.issueChannel')}
+                                        </Text>
+                                    }
+                                    trailing={externalLinkIcon}
+                                    trailingInline
+                                    onPress={() => openLink(officialLinks.issues)}
+                                    accessibilityHint={t(
+                                        'about.a11y.externalLinkHint',
+                                    )}
+                                />
+                                <ListItem
+                                    title={
+                                        <Text>
+                                            {t('about.channel.officialAccount')}
+                                        </Text>
+                                    }
+                                    subtitle={
+                                        <Text size="sm" color="textSecondary">
+                                            {t(
+                                                'about.channel.officialAccountName',
+                                            )}
+                                        </Text>
+                                    }
+                                    trailing={
+                                        <Icon
+                                            name="qr-code"
+                                            size="md"
+                                            color="textDisabled"
+                                        />
+                                    }
+                                    trailingInline
+                                    onPress={() => {
+                                        showOfficialAccountPanel().catch(
+                                            () => {},
+                                        );
+                                    }}
+                                    accessibilityHint={t(
+                                        'about.a11y.qrCodeHint',
+                                    )}
+                                />
+                            </>
+                        )}
                     </Section>
 
+                    {/* 官方渠道（网站、代码仓库）是原作者的地址；鸿蒙版暂无对应的地址，整个区域不显示 */}
+                    {harmony ? null : (
                     <Section title={t('about.section.channels')}>
                         <ListItem
                             title={<Text>{t('about.website')}</Text>}
@@ -223,8 +314,12 @@ export default function AboutScreen() {
                             accessibilityHint={t('about.a11y.externalLinkHint')}
                         />
                     </Section>
+                    )}
 
                     <Section title={t('about.section.terms')}>
+                        {/* 鸿蒙版遵循原项目的同一份协议（AGPL-3.0），故「开源许可」与「二次开发约定」
+                            仍指向原项目的文本：前者是协议全文，后者是原作者对二次开发者的约定，
+                            鸿蒙版本身即是一次二次开发，同样受其约束 */}
                         <ListItem
                             title={<Text>{t('about.license')}</Text>}
                             subtitle={
@@ -237,6 +332,27 @@ export default function AboutScreen() {
                             onPress={() => openLink(officialLinks.license)}
                             accessibilityHint={t('about.a11y.externalLinkHint')}
                         />
+                        {harmony ? (
+                            <ListItem
+                                title={
+                                    <Text>
+                                        {t('about.harmony.termsTitle')}
+                                    </Text>
+                                }
+                                trailing={detailIcon}
+                                trailingInline
+                                dense
+                                onPress={() => {
+                                    showInfoPanel({
+                                        title: t('about.harmony.termsTitle'),
+                                        body: t('about.harmony.termsBody', {
+                                            repo: harmonyLinks.repository,
+                                        }),
+                                    }).catch(() => {});
+                                }}
+                                accessibilityHint={t('about.a11y.detailHint')}
+                            />
+                        ) : null}
                         <ListItem
                             title={
                                 <Text>{t('about.redistributionTerms')}</Text>
