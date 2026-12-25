@@ -933,9 +933,10 @@
         },
         "downloadOnly": {
             "title": "还没有本地音乐",
-            "description": "下载的歌曲会保存到这里，之后可以离线播放。",
+            "description": "选择手机里的歌曲加入本地音乐，下载的歌曲也会保存到这里。",
+            "addSongs": "添加歌曲",
             "goSearch": "去找歌",
-            "a11y": { "goSearch": "去搜索并下载歌曲" }
+            "a11y": { "addSongs": "选择手机里的歌曲加入本地音乐", "goSearch": "去搜索并下载歌曲" }
         },
         "scan": {
             "enumerating": "正在获取文件列表…",
@@ -967,6 +968,7 @@
             }
         },
         "menu": {
+            "addSongs": "添加歌曲",
             "clearLibrary": "清空本地音乐库",
             "clearConfirm": {
                 "title": "清空本地音乐库？",

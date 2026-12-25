@@ -11,15 +11,19 @@ import type { ViewInstance } from '@/types/instance';
 import { Button } from '@/components/ui/Button';
 import { Icon } from '@/components/ui/Icon';
 import { Text } from '@/components/ui/Text';
+import { localMusic } from '@/core/localMusic';
 import { radius, space, useColors } from '@/design';
 import { useT } from '@/i18n';
 
 /**
- * 鸿蒙的本地音乐无库态：这里不能扫描设备上其余目录的音乐，曲库里的歌曲都来自下载。
- * 不显示扫描控制台（「开始扫描」点了没有反应），改为说明歌曲从哪来，并引导去找歌。
- * 版式沿用扫描控制台（ScanGateView），只换文案与主按钮，使同一页面在两种状态下观感一致
+ * 鸿蒙的本地音乐无库态。
+ *
+ * 鸿蒙不允许应用列出文件夹里的内容，因此没有 Android 那样的「扫描设备」：歌曲由用户在系统文件选择器里
+ * 选定后加入。这里不显示扫描控制台（它的「开始扫描」在鸿蒙上没有可扫的目录），改为提供两个入口：
+ * 「添加歌曲」启动扫描（原生随即打开系统文件选择器，用户可选一首、几首或全选）；
+ * 「去找歌」前往搜索页下载。版式沿用扫描控制台（ScanGateView），使同一页面在两种平台上观感一致
  */
-export function DownloadOnlyGateView() {
+export function HarmonyEmptyLibraryView() {
     const t = useT();
     const colors = useColors();
     const navigation = useNavigation();
@@ -59,6 +63,16 @@ export function DownloadOnlyGateView() {
             </Text>
             <View style={styles.actions}>
                 <Button
+                    onPress={() => localMusic.startScan()}
+                    accessibilityLabel={t(
+                        'localMusic.downloadOnly.a11y.addSongs',
+                    )}
+                >
+                    {t('localMusic.downloadOnly.addSongs')}
+                </Button>
+                <Button
+                    variant="ghost"
+                    tone="neutral"
                     onPress={() => navigation.navigate('SearchPage')}
                     accessibilityLabel={t(
                         'localMusic.downloadOnly.a11y.goSearch',
@@ -100,5 +114,6 @@ const styles = StyleSheet.create({
     actions: {
         marginTop: space['2xl'],
         alignSelf: 'stretch',
+        gap: space.sm,
     },
 });

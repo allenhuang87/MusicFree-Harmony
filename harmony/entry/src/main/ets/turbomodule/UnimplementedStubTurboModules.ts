@@ -11,7 +11,7 @@
  * 存根的职责只是让模块「存在」：各方法不提供实际功能——异步方法返回被拒绝的 Promise（错误码
  * E_UNSUPPORTED），同步方法为空操作。上层据此把功能视为不支持，不会向用户展示入口：
  *   - 桌面小部件 / 车机浏览树 / 车机歌词 / 桌面歌词：JS 侧以 Platform.OS === 'android' 守卫，鸿蒙上不调用
- *   - 下载引擎 / 本地音乐扫描：JS 侧的 isXxxSupported 已同时排除鸿蒙
+ *   - 下载引擎 / 本地音乐扫描：已提供真实实现（见 NativeDownloadEngineTurboModule / NativeMediaScannerTurboModule）
  *   - 归档 / 音频标签：JS 侧在调用时经 required() 守卫报 unsupported
  *
  * 实现某个模块时，用真实实现替换对应的存根类并保持 NAME 不变；登记处见 ../MusicFreePackage.ets。
@@ -23,7 +23,6 @@ import type { NativeArchive } from '../codegen/generated/turboModules/NativeArch
 import type { NativeAudioTags } from '../codegen/generated/turboModules/NativeAudioTags';
 import type { NativeFloatingLyric } from '../codegen/generated/turboModules/NativeFloatingLyric';
 import type { NativeMediaLibrary } from '../codegen/generated/turboModules/NativeMediaLibrary';
-import type { NativeMediaScanner } from '../codegen/generated/turboModules/NativeMediaScanner';
 import type { NativeSessionLyric } from '../codegen/generated/turboModules/NativeSessionLyric';
 
 /** 带 E_UNSUPPORTED 错误码的拒绝：RNOH 会把 Error.code 原样传给 JS（ArkTS 不允许交叉类型断言，故用子类） */
@@ -160,17 +159,6 @@ export class NativeMediaLibraryTurboModule extends UnsupportedTurboModule implem
   setList(_listId: string, _entries: NativeMediaLibrary.MediaLibraryEntry[]): void {}
 
   completePlayRequest(_requestId: number, _slotId: number): void {}
-}
-
-export class NativeMediaScannerTurboModule extends UnsupportedTurboModule implements NativeMediaScanner.Spec {
-  public static readonly NAME = 'NativeMediaScanner';
-  protected getModuleName(): string {
-    return NativeMediaScannerTurboModule.NAME;
-  }
-
-  startScan(_options: NativeMediaScanner.ScanOptions): void {}
-
-  cancelScan(_scanId: number): void {}
 }
 
 export class NativeSessionLyricTurboModule extends UnsupportedTurboModule implements NativeSessionLyric.Spec {

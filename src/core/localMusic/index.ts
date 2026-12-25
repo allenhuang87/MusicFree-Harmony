@@ -12,6 +12,7 @@ import {
     resolveCover as resolveCoverFile,
     readTags,
 } from '@/infra/audioTags';
+import { Platform } from 'react-native';
 import {
     checkStorageReadAccess,
     openStorageSettings,
@@ -131,6 +132,15 @@ const DEFAULT_EXCLUDED_DIRS: readonly string[] = [
 
 /** 模块级单调 scanId：JS 单调分配、原样回带，供丢弃已取消旧扫描的迟到事件 */
 let scanIdCounter = 0;
+
+/**
+ * 是否运行在鸿蒙上。
+ * 直接读 Platform.OS，而不引入 @/infra/device 的 os：那个模块在被加载时还会初始化应用版本号等
+ * 需要真实设备信息的内容，核心逻辑层引入它会让单元测试在加载阶段就失败
+ */
+function isHarmony(): boolean {
+    return (Platform.OS as string) === 'harmony';
+}
 
 // —— 持久化数据校验（读外部存储=系统边界，损坏则回落默认）——
 
@@ -374,6 +384,32 @@ export class LocalMusic implements ILocalMusic {
         settings: ScanSettings,
         base: LocalLibrary,
     ): Promise<void> {
+        // 鸿蒙：没有「扫描根目录」的概念。系统不允许应用列出所选文件夹的内容，
+        // 原生 startScan 会直接打开系统文件选择器、由用户选定文件（见 NativeMediaScannerTurboModule）。
+        // 鸿蒙上取不到存储卷，下面算出的 roots 必然为空并落到「no scan roots」报错，故在此直接启动原生。
+        // 过滤条件仍然生效；与目录有关的参数原生侧忽略
+        if (isHarmony()) {
+            if (this.#activeScanId !== scanId) {
+                return;
+            }
+            this.#scanTagCharset = legacyTagCharsetFor(this.#getLocale());
+            // 鸿蒙版不按目录结算：原生恒不报告「已消失」的文件，这两个护栏用不上，置空即可
+            this.#scanRootGuard = null;
+            this.#scanPruneDirs = [];
+            this.#nativeScanId = scanId;
+            nativeStartScan({
+                scanId,
+                roots: [],
+                excludedDirs: [],
+                extensions: [...AUDIO_EXTENSIONS],
+                minDurationSec: settings.minDurationSec,
+                minSizeBytes: settings.minSizeBytes,
+                knownFingerprintsJson: '{}',
+                batchSize: SCAN_BATCH_SIZE,
+                legacyTagCharset: '',
+            });
+            return;
+        }
         // 只有全盘模式用得上卷列表；custom 模式的根是用户指定的，不必也不该等这趟桥
         const volumeRoots =
             settings.mode === 'all' ? await getMountedVolumeRoots() : [];

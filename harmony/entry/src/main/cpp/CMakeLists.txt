@@ -81,3 +81,19 @@ target_link_libraries(rnoh_app PUBLIC rnoh)
 
 autolink_libraries(rnoh_app)
 manual_link_libraries(rnoh_app)
+
+# ---- libtaglib_harmony.so：读取音频文件的标签（标题 / 艺人 / 专辑 / 时长 / 封面）----
+# 预编译的 TagLib 2.3.1（Apache-2.0，许可见 src/main/libs/taglib_harmony/LICENSE），只用于本地音乐扫描。
+# 文件取自 ohpm 包 @dabing/taglib_harmony 1.1.2 的 libs/ 目录，原样复制、未作修改。
+# 不直接依赖该 ohpm 包的原因有两个：
+#   1. 其 ArkTS 封装层是「字节码 HAR」，要求工程开启 useNormalizedOHMUrl。该选项会改变整个工程的
+#      模块寻址方式，而构建工具只要看到清单里有这个包就会强制要求它，即使不使用其封装层；
+#   2. 其对最低系统版本的声明有误（写成 API 23，实际只用到 API 13 起就有的接口）。
+# 故只取用其中的 .so，由 ArkTS 侧按 'libtaglib_harmony.so' 直接加载
+# （类型声明见 ets/native/libtaglib_harmony/）。按当前编译的 CPU 架构选择对应的文件。
+# 升级时需重新复制 libs/ 下两个架构的 .so。
+add_library(libtaglib_harmony SHARED IMPORTED)
+set_target_properties(libtaglib_harmony PROPERTIES
+    IMPORTED_LOCATION "${RNOH_APP_DIR}/../libs/taglib_harmony/${OHOS_ARCH}/libtaglib_harmony.so"
+)
+target_link_libraries(rnoh_app PUBLIC libtaglib_harmony)

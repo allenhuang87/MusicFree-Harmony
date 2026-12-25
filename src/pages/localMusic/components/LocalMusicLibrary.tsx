@@ -16,7 +16,7 @@ import { useRescanActive } from '../hooks/useRescanActive';
 import { useScanFeedback } from '../hooks/useScanFeedback';
 import { rescanRequestedAtom } from '../store';
 
-import { DownloadOnlyGateView } from './DownloadOnlyGateView';
+import { HarmonyEmptyLibraryView } from './HarmonyEmptyLibraryView';
 import { LocalLibraryViews } from './LocalLibraryViews';
 import { ScanGateView } from './ScanGateView';
 import { ScanProgressView } from './ScanProgressView';
@@ -101,10 +101,10 @@ export function LocalMusicLibrary() {
         );
     }
 
-    // 鸿蒙：不能扫描设备上其余目录的音乐，曲库里的歌曲都来自下载。无库时不显示扫描控制台
-    //（「开始扫描」点了没有反应），改为说明歌曲从哪来，并引导去找歌
+    // 鸿蒙：系统不允许应用列出文件夹里的内容，没有「扫描设备」这回事。无库时不显示扫描控制台
+    //（它的「开始扫描」在鸿蒙上没有可扫的目录），改为提供「添加歌曲」（打开系统文件选择器）与「去找歌」
     if (!hasLibrary && !scanning && os === 'harmony') {
-        return <DownloadOnlyGateView />;
+        return <HarmonyEmptyLibraryView />;
     }
 
     // 无库 + idle + 无 snapshot（从未扫描）→ 控制台首次态

@@ -44,9 +44,17 @@ export function useLibraryOverflowMenu(): { onPress: () => void } | undefined {
     const openMenu = useCallback(() => {
         showActionSheetPanel({
             items: [
-                // 鸿蒙不能扫描设备上其余目录的音乐，「重新扫描」进到控制台后「开始扫描」没有反应，故不提供
+                // 鸿蒙：系统不允许应用列出所选文件夹的内容，没有可「重新扫描」的目录。
+                // 改为「添加歌曲」——启动扫描后由原生打开系统文件选择器，用户选定文件后加入曲库；
+                // 在选择器里全选即批量添加，只选几首即部分添加
                 ...(os === 'harmony'
-                    ? []
+                    ? [
+                          {
+                              icon: 'folder-open' as const,
+                              label: t('localMusic.menu.addSongs'),
+                              onPress: () => localMusic.startScan(),
+                          },
+                      ]
                     : [
                           {
                               icon: 'refresh-cw' as const,

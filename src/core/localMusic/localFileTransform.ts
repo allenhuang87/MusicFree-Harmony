@@ -27,9 +27,13 @@ export function localRefOfPath(path: string): MediaRef {
  * ScannedAudioFile → MusicItem（url=编码 file://、duration 秒；封面懒取故 artwork 空）
  */
 export function toMusicItem(f: ScannedAudioFile): MusicItem {
+    // 鸿蒙版的原生扫描不计算 id（返回空串）：该平台的路径是系统给的文档地址，
+    // 与 Android 的真实路径不是同一套，由这里按同一定义（路径的 MD5）统一算出，
+    // 以保证「同一个文件在曲库与在别处是同一个身份」
+    const id = f.id !== '' ? f.id : localRefOfPath(f.path).id;
     return withEmbeddedIdentity(f.path, f.mfMusicItem, () => ({
         platform: LOCAL_MEDIA_PLATFORM,
-        id: f.id,
+        id,
         title: f.title,
         artist: f.artist,
         album: f.album,

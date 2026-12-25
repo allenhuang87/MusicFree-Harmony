@@ -976,9 +976,10 @@
         },
         "downloadOnly": {
             "title": "No local music yet",
-            "description": "Songs you download are saved here and can be played offline.",
+            "description": "Choose songs on this device to add. Songs you download are saved here too.",
+            "addSongs": "Add songs",
             "goSearch": "Find songs",
-            "a11y": { "goSearch": "Search for songs to download" }
+            "a11y": { "addSongs": "Choose songs on this device to add", "goSearch": "Search for songs to download" }
         },
         "scan": {
             "enumerating": "Getting file list…",
@@ -1013,6 +1014,7 @@
             }
         },
         "menu": {
+            "addSongs": "Add songs",
             "clearLibrary": "Clear local library",
             "clearConfirm": {
                 "title": "Clear local music library?",

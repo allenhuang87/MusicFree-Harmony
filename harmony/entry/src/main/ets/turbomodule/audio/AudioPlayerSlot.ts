@@ -426,8 +426,24 @@ export class LocalFile {
     return url.startsWith('file://');
   }
 
-  /** 把 file:// 地址还原为文件路径 */
+  /**
+   * 是否为系统文件选择器返回的文档地址（file://docs/ 开头）。
+   * 这类地址由系统授权，文件接口（fs.openSync / fs.statSync）可以直接接受它；
+   * 但它不是「真实路径加前缀」——里面的文件名是百分号编码的，解码后就不再是系统能识别的地址。
+   * 用户通过「添加歌曲」选中的文件（见 NativeMediaScannerTurboModule）用的就是这种地址
+   */
+  static isDocumentUri(url: string): boolean {
+    return url.startsWith('file://docs/');
+  }
+
+  /** 把 file:// 地址还原成文件接口能打开的形式 */
   static toPath(url: string): string {
+    if (LocalFile.isDocumentUri(url)) {
+      // 文档地址：原样交给文件接口，不去掉前缀、也不解码文件名。
+      // 实测 fs.openSync / fs.statSync 接受完整的文档地址（file://docs/...）；
+      // 而解码文件名后得到的地址系统不再认识，文件会打不开
+      return url;
+    }
     let path = url.substring('file://'.length);
     // 地址里的百分号编码（中文文件名等）要还原
     try {

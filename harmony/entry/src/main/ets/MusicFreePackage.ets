@@ -24,13 +24,13 @@ import { NativeAudioEngineTurboModule } from './turbomodule/NativeAudioEngineTur
 import { NativeSystemTurboModule } from './turbomodule/NativeSystemTurboModule';
 import { NativeDownloadEngineTurboModule } from './turbomodule/NativeDownloadEngineTurboModule';
 import { NativeSharedStorageTurboModule } from './turbomodule/NativeSharedStorageTurboModule';
+import { NativeMediaScannerTurboModule } from './turbomodule/NativeMediaScannerTurboModule';
 import {
   NativeAppWidgetTurboModule,
   NativeArchiveTurboModule,
   NativeAudioTagsTurboModule,
   NativeFloatingLyricTurboModule,
   NativeMediaLibraryTurboModule,
-  NativeMediaScannerTurboModule,
   NativeSessionLyricTurboModule,
 } from './turbomodule/UnimplementedStubTurboModules';
 
@@ -64,6 +64,8 @@ class MusicFreeTurboModulesFactory extends TurboModulesFactory {
         return new NativeSystemTurboModule(this.ctx);
       case NativeSharedStorageTurboModule.NAME:
         return new NativeSharedStorageTurboModule(this.ctx);
+      case NativeMediaScannerTurboModule.NAME:
+        return new NativeMediaScannerTurboModule(this.ctx);
       // —— 以下为存根：鸿蒙版尚未实现 ——
       case NativeAppWidgetTurboModule.NAME:
         return new NativeAppWidgetTurboModule(this.ctx);
@@ -77,8 +79,6 @@ class MusicFreeTurboModulesFactory extends TurboModulesFactory {
         return new NativeFloatingLyricTurboModule(this.ctx);
       case NativeMediaLibraryTurboModule.NAME:
         return new NativeMediaLibraryTurboModule(this.ctx);
-      case NativeMediaScannerTurboModule.NAME:
-        return new NativeMediaScannerTurboModule(this.ctx);
       case NativeSessionLyricTurboModule.NAME:
         return new NativeSessionLyricTurboModule(this.ctx);
       default:

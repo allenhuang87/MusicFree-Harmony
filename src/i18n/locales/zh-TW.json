@@ -933,9 +933,10 @@
         },
         "downloadOnly": {
             "title": "還沒有本機音樂",
-            "description": "下載的歌曲會儲存到這裡，之後可以離線播放。",
+            "description": "選擇手機裡的歌曲加入本機音樂，下載的歌曲也會儲存到這裡。",
+            "addSongs": "新增歌曲",
             "goSearch": "去找歌",
-            "a11y": { "goSearch": "去搜尋並下載歌曲" }
+            "a11y": { "addSongs": "選擇手機裡的歌曲加入本機音樂", "goSearch": "去搜尋並下載歌曲" }
         },
         "scan": {
             "enumerating": "正在取得檔案清單…",
@@ -967,6 +968,7 @@
             }
         },
         "menu": {
+            "addSongs": "新增歌曲",
             "clearLibrary": "清空本機音樂庫",
             "clearConfirm": {
                 "title": "清空本機音樂庫？",
