@@ -35,6 +35,12 @@ const ERROR_SKIP_DELAY_MS = 500;
 const MAX_ERROR_SKIP_DELAY_MS = 4000;
 
 /**
+ * 距结尾多少秒之内算「已播放到结尾」，恢复播放时先回到开头。
+ * 取 1 秒：进度是按固定间隔采样的，最后一帧的进度可能略早于曲终；再大就会把用户有意暂停在的歌曲尾声也重头播放
+ */
+const REWIND_TAIL_SEC = 1;
+
+/**
  * 播放意图（JS 侧记账）：由 JS 命令维护，远程控制后按原生实际意图校正（见 #syncIntentFromNative），
  * 不从状态事件回填。重建当前槽要不要出声交原生沿用此刻意图（见 #commitRebuild）
  */
@@ -116,6 +122,12 @@ export class SlotController {
      * JS 侧 #next 账本照常维护，故取消标志时无需重算即可补发
      */
     #pauseAfterCurrent = false;
+    /**
+     * 引擎最近一次推送的进度，连同它所属的槽位标识。
+     * 只用于恢复播放前判断「当前曲是否已播到结尾」，不是进度的权威来源（界面进度走 hooks.onProgress）。
+     * 换曲后旧记录自然失效：使用时会核对 slotId，不必在每一处换曲的地方手动清空
+     */
+    #lastProgress: { slotId: number; progress: Progress } | null = null;
     /** dispose 后拒绝一切新命令 / native 写入 */
     #disposed = false;
 
@@ -130,9 +142,14 @@ export class SlotController {
         this.#hooks = deps.hooks;
     }
 
-    /** 初始化引擎 + 编织 resolver + 订阅事件（幂等由 Player 保证只调一次） */
+    /**
+     * 初始化引擎 + 编织 resolver + 订阅事件。
+     * 可重复调用：Player 在原生初始化失败后会重试，重试前先取消上一轮的订阅，
+     * 否则同一个原生事件会被处理两次（如曲终触发两次跳曲）
+     */
     async setup(options?: Partial<SetupOptions>): Promise<void> {
-        this.#unsubs.push(
+        this.#unsubs.forEach(u => u());
+        this.#unsubs = [
             audioEngine.setSourceResolver(this.#resolveSource),
             audioEngine.onAudioEnd(this.#onAudioEnd),
             audioEngine.onStarted(this.#onStarted),
@@ -141,7 +158,7 @@ export class SlotController {
             audioEngine.onRemote(this.#onRemote),
             audioEngine.onStateChange(this.#onStateChange),
             audioEngine.onProgress(this.#onProgress),
-        );
+        ];
         await audioEngine.setup(options);
     }
 
@@ -262,8 +279,36 @@ export class SlotController {
                 }
                 return;
             }
+            // 暂停后恢复：当前位置已在曲尾时先回到开头。
+            // 典型场景：把进度拖到最后一秒再点播放，或整首播完后停在了曲尾——
+            // 这时从当前位置继续，不到一秒就又播完，看起来像「点了没反应」
+            await this.#rewindIfEnded();
             await audioEngine.play();
         });
+    }
+
+    /**
+     * 当前曲已播放到结尾时把位置归零；未到结尾、或没有进度记录时什么都不做
+     *
+     * 用引擎推送的最近一次进度（#lastProgress）判断，**不要在这里调 audioEngine.getProgress()**：
+     * 真机上验证过，在 audioEngine.play() 之前查询进度会卡住系统播放器的启动——
+     * 播放任务耗时从 0.04 秒变成 2 秒，之后状态一直停在 prepared、进度不走，界面却显示「播放中」
+     */
+    async #rewindIfEnded(): Promise<void> {
+        const last = this.#lastProgress;
+        // 没有进度记录，或记录的不是当前这一曲（已换曲）：不做判断
+        if (!last || !this.#current || last.slotId !== this.#current.slotId) {
+            return;
+        }
+        const { position, duration } = last.progress;
+        if (duration <= 0) {
+            return;
+        }
+        const ended = position >= Math.max(0, duration - REWIND_TAIL_SEC);
+        if (ended) {
+            this.#lastProgress = null;
+            await audioEngine.seekTo(0);
+        }
     }
 
     pause(): Promise<void> {
@@ -605,6 +650,8 @@ export class SlotController {
         // #current.slotId，丢弃切歌时迟到的旧 tick，以及过渡窗口中 native 已晋升但 JS 尚未处理的 next tick
         return this.#reconcile(() => {
             if (this.#current?.slotId === slotId) {
+                // 记住最近一次进度：恢复播放时据此判断是否已到曲尾（见 #rewindIfEnded）
+                this.#lastProgress = { slotId, progress };
                 this.#hooks.onProgress(progress);
             }
             return Promise.resolve();

@@ -6,7 +6,7 @@
  */
 import { AppState, type AppStateStatus } from 'react-native';
 
-import { delay } from '@/infra/timer';
+import { delay, withTimeout } from '@/infra/timer';
 import {
     audioEngine,
     isPlaybackActive,
@@ -72,6 +72,15 @@ const MUSIC_INFO_CACHE_LIMIT = 500;
  */
 const QUEUE_SAVE_DEBOUNCE_MS = 300;
 
+/**
+ * 播放器初始化（原生引擎 + 会话恢复）的时限
+ *
+ * 原生侧创建播放器、等待状态迁移都没有超时：系统既不报错也不发状态变化时，初始化会一直等下去，
+ * 且不留任何错误信息。套一层时限，把这种「无声卡住」也变成可重试的失败。
+ * 正常只需一两秒（真机冷启动约 6 秒含预取下一首），15 秒足以避开慢设备与后台的误判
+ */
+const SETUP_TIMEOUT_MS = 15_000;
+
 export class Player implements IPlayer {
     readonly #config: IConfig;
     readonly #pluginManager: IPluginManager;
@@ -99,8 +108,15 @@ export class Player implements IPlayer {
     #pendingQueue: MusicItem[] | null = null;
     /** 去抖等待的取消句柄：新变更到来或立即 flush 时中止上一轮 */
     #queueSaveAbort: AbortController | null = null;
-    /** setup 单次 promise：并发 / 重复调用共享同一次初始化（幂等，不重复注册监听 / 不重复恢复） */
+    /**
+     * setup 单次 promise：并发 / 重复调用共享同一次初始化（幂等，不重复注册监听 / 不重复恢复）。
+     * 仅在初始化**进行中或已成功**时非 null；失败后清回 null，下一次命令会重新初始化
+     */
     #setupPromise: Promise<void> | null = null;
+    /** 配置监听是否已注册（只能注册一次，重试原生初始化时不得重复） */
+    #configSubsBound = false;
+    /** 上次的播放会话是否已从磁盘恢复过（只恢复一次） */
+    #sessionRestored = false;
     #appStateSub: ReturnType<typeof AppState.addEventListener> | null = null;
 
     readonly #currentListeners = new Set<(item: MusicItem | null) => void>();
@@ -145,19 +161,43 @@ export class Player implements IPlayer {
     }
 
     setup(): Promise<void> {
-        this.#setupPromise ??= this.#runSetup();
-        return this.#setupPromise;
+        if (this.#setupPromise) {
+            return this.#setupPromise;
+        }
+        const pending = withTimeout(this.#runSetup(), SETUP_TIMEOUT_MS).catch(
+            error => {
+                // 失败不留存：留着的话，同一次运行里之后每一条播放命令都会拿到同一个被拒绝的
+                // promise，表现为「点播放 / 全部播放都没反应」且没有任何提示，只能重启应用恢复。
+                // 清掉之后，下一条命令会重新初始化。成功时保留，重复调用仍然共享同一次结果
+                if (this.#setupPromise === pending) {
+                    this.#setupPromise = null;
+                }
+                throw error;
+            },
+        );
+        this.#setupPromise = pending;
+        return pending;
     }
 
     async #runSetup(): Promise<void> {
         const maxCacheBytes = this.#config.get('basic.maxCacheSize');
-        // 旧版「允许与其他应用同时播放」开关一次性迁到 basic.audioConcurrency；失败不影响启动，下次重试
-        migrateLegacyConcurrency(this.#config);
-        this.#config.subscribe(['basic.audioConcurrency'], () => {
-            audioEngine.setAudioConcurrency(
-                readAudioConcurrency(this.#config),
-            );
-        });
+        // 以下监听只能注册一次：本方法在原生初始化失败后会被重试，重复注册会让同一次变更被处理多次
+        if (!this.#configSubsBound) {
+            this.#configSubsBound = true;
+            // 旧版「允许与其他应用同时播放」开关一次性迁到 basic.audioConcurrency；失败不影响启动，下次重试
+            migrateLegacyConcurrency(this.#config);
+            this.#config.subscribe(['basic.audioConcurrency'], () => {
+                audioEngine.setAudioConcurrency(
+                    readAudioConcurrency(this.#config),
+                );
+            });
+            // 订阅先于 hydrate：反过来的话，「读完到装上」之间被别处（设置页 / 备份恢复）改掉就收不到，
+            // 会一直用旧音质直到下次再改或重启。
+            this.#config.subscribe(['basic.defaultPlayQuality'], () => {
+                this.#syncPreferredQualityFromConfig();
+            });
+        }
+        // 原生引擎初始化：可能失败，失败后由 setup() 清缓存、下一条命令重试
         await this.#slots.setup({
             cacheEnabled: true,
             // 旧字段仅为原生接口兼容保留；实际行为由 audioConcurrency 决定
@@ -167,19 +207,20 @@ export class Player implements IPlayer {
                 ? { maxCacheBytes }
                 : {}),
         });
-        // 订阅先于 hydrate：反过来的话，「读完到装上」之间被别处（设置页 / 备份恢复）改掉就收不到，
-        // 会一直用旧音质直到下次再改或重启。两步都排在会话恢复之前，恢复抛错也不影响音质就位
-        this.#config.subscribe(['basic.defaultPlayQuality'], () => {
-            this.#syncPreferredQualityFromConfig();
-        });
         this.#preferredQuality =
             this.#config.get('basic.defaultPlayQuality') ?? FALLBACK_QUALITY;
         publishPreferredQuality(this.#preferredQuality);
-        try {
-            await this.#restoreSession();
-        } catch {
-            // 会话恢复失败时按空会话处理，播放器仍可正常使用
+        // 会话恢复只做一次：重试时 current / 队列已在上一次运行里就位，再做一遍会把用户这期间的操作覆盖掉
+        if (!this.#sessionRestored) {
+            this.#sessionRestored = true;
+            try {
+                await this.#restoreSession();
+            } catch {
+                // 会话恢复失败时按空会话处理，播放器仍可正常使用
+            }
         }
+        // 前后台监听：先摘掉上一轮的，保证只有一份
+        this.#appStateSub?.remove();
         this.#appStateSub = AppState.addEventListener(
             'change',
             this.#handleAppStateChange,

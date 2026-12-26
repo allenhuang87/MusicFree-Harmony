@@ -15,8 +15,26 @@ jest.mock('@/native/audioEngine', () => ({
     isPlaybackActive: () => false,
     PlaybackState: { Idle: 'idle', Playing: 'playing', Paused: 'paused' },
 }));
+// 计时器 mock：delay 永不结束（现有用例依赖「去抖 / 节流不触发」）。
+// withTimeout 默认透传（不超时）；个别用例通过 mockTimeoutNext() 让**下一次**调用立刻超时，
+// 以模拟「原生初始化无声卡住」。只生效一次：真实的超时只针对那一次挂起的初始化，之后的调用按正常走。
+// 变量名以 mock 开头：jest.mock 的工厂函数只允许引用这类外部变量
+let mockTimeoutArmed = false;
+const mockTimeoutNext = (): void => {
+    mockTimeoutArmed = true;
+};
 jest.mock('@/infra/timer', () => ({
     delay: () => new Promise<void>(() => {}),
+    withTimeout: <T,>(promise: Promise<T>): Promise<T> => {
+        if (!mockTimeoutArmed) {
+            return promise;
+        }
+        mockTimeoutArmed = false;
+        return Promise.race([
+            promise,
+            Promise.reject(new Error('播放器初始化超时')),
+        ]);
+    },
 }));
 jest.mock('./sourceCache', () => ({
     SourceCache: class {},
@@ -167,6 +185,7 @@ const flush = () => new Promise<void>(resolve => setImmediate(resolve));
 beforeEach(() => {
     jest.clearAllMocks();
     mockSlotHooks = undefined;
+    mockTimeoutArmed = false;
     mockReload.mockImplementation(async () => undefined);
     mockSlotSetup.mockImplementation(async () => undefined);
     mockGetCacheSize.mockResolvedValue(0);
@@ -289,6 +308,68 @@ describe('其他应用出声时的应对方式', () => {
         config.set(CONCURRENCY_KEY);
 
         expect(mockSetAudioConcurrency).toHaveBeenLastCalledWith('interrupt');
+    });
+
+    it('原生初始化失败后，下一条命令重新初始化，不再永久卡住', async () => {
+        // 现象：某次运行里点「播放」「全部播放」都没有任何反应，也不报错，只能重启应用恢复。
+        // 原因：setup 的结果被永久缓存，失败的结果也一样被留着，之后每条命令都拿到同一个被拒绝的 promise
+        mockSlotSetup.mockRejectedValueOnce(new Error('engine unavailable'));
+        const { player } = makePlayer();
+
+        await expect(player.play()).rejects.toThrow('engine unavailable');
+        // 失败后缓存被清掉：下一次会重新初始化
+        expect(mockSlotSetup).toHaveBeenCalledTimes(1);
+
+        mockSlotSetup.mockResolvedValue(undefined);
+        await player.setup();
+
+        expect(mockSlotSetup).toHaveBeenCalledTimes(2);
+    });
+
+    it('初始化成功后重复调用只初始化一次', async () => {
+        const { player } = makePlayer();
+
+        await Promise.all([player.setup(), player.setup(), player.setup()]);
+        await player.setup();
+
+        expect(mockSlotSetup).toHaveBeenCalledTimes(1);
+    });
+
+    it('失败重试时不重复注册设置监听', async () => {
+        mockSlotSetup.mockRejectedValueOnce(new Error('engine unavailable'));
+        const { player, config } = makePlayer();
+
+        await expect(player.setup()).rejects.toThrow('engine unavailable');
+        await player.setup();
+
+        config.set(CONCURRENCY_KEY, 'duck');
+
+        // 注册了两份的话，同一次修改会下发两次
+        expect(mockSetAudioConcurrency.mock.calls.filter(c => c[0] === 'duck'))
+            .toHaveLength(1);
+    });
+
+    it('原生初始化无声卡住（不报错也不结束）时，超时后可重新初始化', async () => {
+        // 真机上出现过：既没有报错也没有任何反应，只能重启应用。
+        // 原生侧创建播放器、等待状态迁移都没有超时，系统不发状态变化时会一直等下去
+        let finishSetup: (() => void) | undefined;
+        mockSlotSetup.mockImplementation(
+            () =>
+                new Promise<void>(resolve => {
+                    finishSetup = resolve;
+                }),
+        );
+        mockTimeoutNext();
+        const { player } = makePlayer();
+
+        await expect(player.play()).rejects.toThrow('播放器初始化超时');
+
+        // 下一条命令重新发起初始化；这一次原生侧正常完成
+        mockSlotSetup.mockImplementation(async () => undefined);
+        await player.setup();
+
+        expect(mockSlotSetup).toHaveBeenCalledTimes(2);
+        finishSetup?.();
     });
 
     it('初始化尚未完成时修改设置仍下发最新值', async () => {

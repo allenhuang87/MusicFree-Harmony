@@ -39,6 +39,12 @@ jest.mock('@/native/audioEngine', () => ({
             },
         ),
         setNext: jest.fn(async () => undefined),
+        // 保留一个可断言的 getProgress：恢复播放**不得**调用它（会卡住系统播放器，见对应用例）
+        getProgress: jest.fn(async () => ({
+            position: 0,
+            duration: 0,
+            buffered: 0,
+        })),
         reset: jest.fn(async () => {
             mockNative.state = 'idle';
         }),
@@ -2304,5 +2310,145 @@ describe('SlotController · 预取拉源失败', () => {
             code: 'sourceUnavailable',
             item: B,
         });
+    });
+});
+
+describe('恢复播放：当前位置在曲尾时回到开头', () => {
+    /** 播放 A、暂停，并让引擎推送一次进度（模拟真机上每半秒一次的进度上报） */
+    async function pausedAt(position: number, duration: number) {
+        const made = makeController();
+        await made.controller.setup();
+        await made.controller.play(A);
+        await made.controller.pause();
+        const current = lastSetAudio().item;
+        await capturedProgress()(
+            { position, duration, buffered: duration },
+            current.slotId!,
+        );
+        engine.seekTo.mockClear();
+        return made;
+    }
+
+    it('进度已在结尾：先回到开头再播放', async () => {
+        // 现象：整首播完停在曲尾（或把进度拖到最后一秒）后点播放，
+        // 从曲尾续播不到一秒就又播完，看起来像「点了没反应」
+        const { controller } = await pausedAt(265.676, 266);
+
+        await controller.resume();
+
+        expect(engine.seekTo).toHaveBeenCalledWith(0);
+        expect(engine.play).toHaveBeenCalled();
+    });
+
+    it('进度未到结尾：原位续播，不跳回开头', async () => {
+        const { controller } = await pausedAt(130, 266);
+
+        await controller.resume();
+
+        expect(engine.seekTo).not.toHaveBeenCalled();
+        expect(engine.play).toHaveBeenCalled();
+    });
+
+    it('故意停在歌曲尾声（距结尾 1.5 秒）：仍原位续播', async () => {
+        // 阈值取 1 秒：再大会把用户有意暂停在的尾声也重头播放
+        const { controller } = await pausedAt(264.5, 266);
+
+        await controller.resume();
+
+        expect(engine.seekTo).not.toHaveBeenCalled();
+    });
+
+    it('换曲后不拿上一首的进度判断', async () => {
+        // A 播到曲尾 → 切到 B 并暂停 → 恢复：B 应原位续播，不因为 A 的记录而回到开头
+        const { controller } = await pausedAt(266, 266);
+        await controller.play(B);
+        await controller.pause();
+        engine.seekTo.mockClear();
+
+        await controller.resume();
+
+        expect(engine.seekTo).not.toHaveBeenCalled();
+        expect(engine.play).toHaveBeenCalled();
+    });
+
+    it('没有进度记录：照常播放，不阻塞', async () => {
+        const { controller } = makeController();
+        await controller.setup();
+        await controller.play(A);
+        await controller.pause();
+        engine.seekTo.mockClear();
+
+        await controller.resume();
+
+        expect(engine.seekTo).not.toHaveBeenCalled();
+        expect(engine.play).toHaveBeenCalled();
+    });
+
+    it('恢复播放时不向引擎查询进度', async () => {
+        // 真机上验证过：在 audioEngine.play() 之前调用 getProgress() 会卡住系统播放器的启动
+        // （播放任务从 0.04 秒变成 2 秒，状态停在 prepared、进度不走）。判断曲尾只能用推送来的进度
+        const { controller } = await pausedAt(266, 266);
+        engine.getProgress.mockClear();
+
+        await controller.resume();
+
+        expect(engine.getProgress).not.toHaveBeenCalled();
+    });
+});
+
+describe('用新列表替换队列后，预备位随之更新', () => {
+    // 场景：正在播放时刷新了榜单（或点「全部播放」）。队列被整张替换并立刻播放新列表里的一首，
+    // 交给原生的「下一首」必须取自**新**列表，不能残留旧列表里的歌
+    const X = track('x');
+    const Y = track('y');
+    const Z = track('z');
+
+    it('播放新列表里的一首时，下一首是新列表里的下一首', async () => {
+        // 旧队列是 [a, b]；新队列是 [x, y, z]
+        const { controller } = makeController(
+            RepeatMode.Queue,
+            {},
+            makeQueue([X, Y, Z]),
+        );
+        await controller.setup();
+
+        await controller.play(Y);
+
+        const handed = lastSetAudio();
+        expect(handed.item).toMatchObject({ id: 'y' });
+        expect(handed.next).toMatchObject({ id: 'z' });
+    });
+
+    it('新列表只有一首时，下一首绕回它自己（队列为空时才是 null）', async () => {
+        // 队列是循环的：只有一首歌时，下一首就是它自己。
+        // 这与「原生侧没有收到 next」不同——后者才是曲终后无处可播的原因
+        const { controller } = makeController(
+            RepeatMode.Queue,
+            {},
+            makeQueue([X]),
+        );
+        await controller.setup();
+
+        await controller.play(X);
+
+        const handed = lastSetAudio();
+        expect(handed.next).toMatchObject({ id: 'x' });
+    });
+
+    it('旧列表里的歌不会残留在预备位上', async () => {
+        // 先在旧列表 [a, b] 上播放；随后刷新榜单，队列整张换成 [x, y]。
+        // 当前歌曲不变（仍在播 a），但「下一首」必须跟着新队列走：a 之后不再是 b
+        const queue = makeQueue([A, B]);
+        const { controller } = makeController(RepeatMode.Queue, {}, queue);
+        await controller.setup();
+        await controller.play(A);
+        expect(lastSetAudio().next).toMatchObject({ id: 'b' });
+
+        queue.replace([A, X, Y]); // 刷新后的列表：a 保留，后面换成了 x、y
+        await controller.refreshNext();
+
+        const next = engine.setNext.mock.calls.at(-1)?.[0];
+        expect(next).toMatchObject({ id: 'x' });
+        expect(next).not.toMatchObject({ id: 'b' });
     });
 });
