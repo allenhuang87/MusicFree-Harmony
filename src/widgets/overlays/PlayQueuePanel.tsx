@@ -6,7 +6,7 @@
  * 队列可被逐行删空（删除不关面板），故空态可达：内容区改显 ContentUnavailable
  */
 import { FlashList } from '@/infra/flatListCompat';
-import { memo, useCallback, useMemo } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef } from 'react';
 import { StyleSheet, View, useWindowDimensions } from 'react-native';
 
 import { definePanel, useOverlayStatus } from '@/components/overlay';
@@ -36,6 +36,7 @@ import { firstNonBlank } from '@/utils/text';
 
 import type { OverlayProps } from '@/components/overlay';
 import type { IconName } from '@/components/ui/icons.generated';
+import type { FlashListRef } from '@/infra/flatListCompat';
 import type { MusicItem } from '@/types';
 
 /** 循环模式 → 头部按钮图标（与 musicDetail/PlayControls 各持一份，映射微小、用法不同，不强抽共享） */
@@ -53,6 +54,12 @@ const REPEAT_LABEL: Record<RepeatMode, 'queue' | 'loop' | 'shuffle'> = {
 
 /** 竖屏内容区高度占窗口高的比例：给虚拟列表有界高度，同时留出上方内容与背景可见 */
 const PORTRAIT_CONTENT_RATIO = 0.62;
+
+/**
+ * 定位当前曲失败后的重试延迟：先滚到已测量的最远处让目标行渲染出来，再定位一次。
+ * 目标行在首帧之外时需要等它完成布局；太短会再次失败，太长则能看出「先跳一下再落位」
+ */
+const RETRY_LOCATE_DELAY_MS = 200;
 
 interface QueueRowProps {
     item: MusicItem;
@@ -154,6 +161,9 @@ function PlayQueuePanelView({ close }: OverlayProps<void, void>) {
     const orientation = useOrientation();
     const { height: windowHeight } = useWindowDimensions();
     const queue = useQueue();
+    const listRef = useRef<FlashListRef<MusicItem>>(null);
+    /** 定位当前曲失败后的重试计时器：面板关闭时取消 */
+    const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const current = useCurrentMusic();
     const repeatMode = useRepeatMode();
     const playbackState = usePlaybackState();
@@ -176,6 +186,50 @@ function PlayQueuePanelView({ close }: OverlayProps<void, void>) {
         const index = player.getCurrentIndex();
         return index >= 0 ? index : undefined;
     }, [entered]);
+
+    // 定位当前曲时，目标行可能还没被渲染过 → 列表不知道它的高度，算不出位置，
+    // 不处理的话会报「scrollToIndex should be used in conjunction with getItemLayout or
+    // onScrollToIndexFailed」并且停在不正确的位置（首次打开、当前曲靠后时最容易遇到）。
+    // 处理：先滚到已测量过的最远处，让目标行渲染出来，稍后再定位一次
+    const scrollToIndexFailed = useCallback(
+        (info: {
+            index: number;
+            highestMeasuredFrameIndex: number;
+            averageItemLength: number;
+        }) => {
+            const list = listRef.current;
+            if (list == null) {
+                return;
+            }
+            list.scrollToOffset({
+                offset: info.averageItemLength * info.highestMeasuredFrameIndex,
+                animated: false,
+            });
+            // 记下这次重试：面板关闭时取消，避免对已关闭的列表再发滚动
+            if (retryTimer.current != null) {
+                clearTimeout(retryTimer.current);
+            }
+            retryTimer.current = setTimeout(() => {
+                retryTimer.current = null;
+                listRef.current?.scrollToIndex({
+                    index: info.index,
+                    animated: false,
+                });
+            }, RETRY_LOCATE_DELAY_MS);
+        },
+        [],
+    );
+
+    // 面板关闭时取消还没执行的重试
+    useEffect(
+        () => () => {
+            if (retryTimer.current != null) {
+                clearTimeout(retryTimer.current);
+                retryTimer.current = null;
+            }
+        },
+        [],
+    );
 
     // 稳定回调：配合 QueueRow memo，避免每次渲染新建闭包令所有行失效
     const playItem = useCallback((item: MusicItem) => {
@@ -260,6 +314,7 @@ function PlayQueuePanelView({ close }: OverlayProps<void, void>) {
                     <Loading variant="fullscreen" />
                 ) : (
                     <FlashList
+                        ref={listRef}
                         data={queue}
                         extraData={JSON.stringify([
                             current ? mediaKey(current) : null,
@@ -267,6 +322,7 @@ function PlayQueuePanelView({ close }: OverlayProps<void, void>) {
                         ])}
                         initialScrollIndex={initialScrollIndex}
                         keyExtractor={mediaKey}
+                        onScrollToIndexFailed={scrollToIndexFailed}
                         renderItem={renderItem}
                     />
                 )}

@@ -31,6 +31,12 @@ const VIEWABILITY_CONFIG = {
     itemVisiblePercentThreshold: VISIBLE_PERCENT_THRESHOLD,
 } as const;
 
+/**
+ * 定位失败后重试的延迟：先滚到已测量的最远处让目标行渲染出来，再定位一次。
+ * 太短会再次失败（目标行还没布局完），太长则能看出「先跳一下再落位」
+ */
+const LOCATE_RETRY_DELAY_MS = 200;
+
 export interface LocateCurrentHandle<T> {
     /** 挂到 FlashList 的 ref */
     listRef: React.RefObject<FlashListRef<T> | null>;
@@ -50,6 +56,12 @@ export interface LocateCurrentHandle<T> {
             viewableItems: ViewToken<T>[];
         }) => void;
         viewabilityConfig: typeof VIEWABILITY_CONFIG;
+        /** 定位到还没渲染过的行时由列表调用：先滚远再重试，避免报错 */
+        onScrollToIndexFailed: (info: {
+            index: number;
+            highestMeasuredFrameIndex: number;
+            averageItemLength: number;
+        }) => void;
     };
 }
 
@@ -83,6 +95,8 @@ export function useLocateCurrent<T>({
     const [targetOffscreen, setTargetOffscreen] = useState(false);
     const [recentlyScrolled, setRecentlyScrolled] = useState(false);
     const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    /** 定位失败后的重试计时器；与停留计时分开，互不打断 */
+    const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const visibleRange = useRef<VisibleRange | null>(null);
     /** 上一次滚动事件的结论：读屏关掉后据此判断该不该把计时补回来 */
     const lastEffect = useRef<ReturnType<typeof scrollPhaseEffect> | null>(
@@ -111,7 +125,16 @@ export function useLocateCurrent<T>({
 
     // 卸载时清计时器：停留期内离屏会留一个指向已卸载组件的 setState
     useEffect(() => clearTimer, [clearTimer]);
-
+    // 同理：定位失败后的重试也要在卸载时取消
+    useEffect(
+        () => () => {
+            if (retryTimer.current != null) {
+                clearTimeout(retryTimer.current);
+                retryTimer.current = null;
+            }
+        },
+        [],
+    );
     // 切歌 / 换数据后目标下标变了：先把下标发布给回调，再用手上的区间立刻重判一次
     // （可视性未必会再上报）。不开浮标时整条跳过，连一次同值 setState 都不发
     useEffect(() => {
@@ -201,6 +224,36 @@ export function useLocateCurrent<T>({
         setRecentlyScrolled(false);
     }, [currentIndex, clearTimer]);
 
+    // 定位目标行还没被渲染过时，列表不知道它的高度，算不出位置：
+    // 不处理会报「scrollToIndex should be used in conjunction with getItemLayout or
+    // onScrollToIndexFailed」且停不下来。先滚到已测量过的最远处让目标行渲染出来，稍后再定位一次。
+    // 这类列表的行高不固定（带封面 / 副标题），不能按固定行高算位置
+    const onScrollToIndexFailed = useCallback(
+        (info: {
+            index: number;
+            highestMeasuredFrameIndex: number;
+            averageItemLength: number;
+        }) => {
+            listRef.current?.scrollToOffset({
+                offset: info.averageItemLength * info.highestMeasuredFrameIndex,
+                animated: false,
+            });
+            // 记下这次重试：组件卸载时取消，避免对已卸载的列表再发滚动
+            if (retryTimer.current != null) {
+                clearTimeout(retryTimer.current);
+            }
+            retryTimer.current = setTimeout(() => {
+                retryTimer.current = null;
+                listRef.current?.scrollToIndex({
+                    index: info.index,
+                    animated: false,
+                    viewPosition: 0.5,
+                });
+            }, LOCATE_RETRY_DELAY_MS);
+        },
+        [],
+    );
+
     // 按 SCROLL_PHASE_PROPS 生成四个 handler：绑定方向由那张表负责、已被断言钉住
     const scrollHandlers = useMemo(
         () =>
@@ -221,6 +274,7 @@ export function useLocateCurrent<T>({
         listProps: {
             onViewableItemsChanged,
             viewabilityConfig: VIEWABILITY_CONFIG,
+            onScrollToIndexFailed,
             ...scrollHandlers,
         },
     };
