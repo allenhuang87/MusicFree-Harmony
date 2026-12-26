@@ -84,6 +84,12 @@ export interface MusicCollectionSource {
     errorMessage?: string;
     /** 仅远程分页 */
     pagination?: CollectionPagination;
+    /**
+     * 这张列表的身份（仅远程分页的 source 提供）：点歌 / 全部播放时随队列交给播放器，
+     * 之后本页加载出更多歌，播放器凭它认领「正在播放的就是这张列表」并自动补齐队列。
+     * 取值须在加载下一页、插件升级后保持不变（见 core/player 的 QueueSourceId）
+     */
+    queueSourceId?: string;
     /** 收藏能力；缺省 → 不渲染收藏按钮 */
     star?: CollectionStarCapability;
     /** 仅本地 */

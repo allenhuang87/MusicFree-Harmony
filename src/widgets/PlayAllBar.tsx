@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { Icon } from '@/components/ui/Icon';
@@ -22,6 +23,11 @@ const PLAY_DOT_SIZE = 28;
 interface PlayAllBarProps {
     /** 曲目列表：派生曲数 + 全部播放（内部 player.playAll） */
     musicList: readonly MusicItem[];
+    /**
+     * 这张列表的身份：给出后随队列交给播放器，页面加载出更多歌时播放器据此自动补齐队列。
+     * 缺省则不记录来源，队列不会被自动改动（不分页的页面用不着）
+     */
+    queueSourceId?: string;
     /** 有 → 渲染排序；缺省不渲染 */
     onSort?(): void;
     /** 有 → 渲染批量管理 */
@@ -33,6 +39,7 @@ interface PlayAllBarProps {
 /** 全部播放操作条：▶ 全部播放 · N 首（主、内部 player.playAll）+ 排序 / 批量管理（纯图标，按 prop 有无渲染）；跨页共享 */
 export function PlayAllBar({
     musicList,
+    queueSourceId,
     onSort,
     onMultiSelect,
     sortDisabled,
@@ -40,10 +47,16 @@ export function PlayAllBar({
     const t = useT();
     const colors = useColors();
     const count = musicList.length;
+    const playAllOptions = useMemo(
+        () => (queueSourceId ? { sourceId: queueSourceId } : undefined),
+        [queueSourceId],
+    );
     return (
         <View style={[styles.bar, { borderColor: colors.border }]}>
             <Pressable
-                onPress={() => player.playAll(musicList).catch(() => {})}
+                onPress={() =>
+                    player.playAll(musicList, playAllOptions).catch(() => {})
+                }
                 accessibilityRole="button"
                 accessibilityLabel={`${t('playAllBar.playAll')} ${t(
                     'media.songCount',

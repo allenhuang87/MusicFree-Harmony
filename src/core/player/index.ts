@@ -40,6 +40,8 @@ import type {
     PlayerDeps,
     PlayerError,
     PlayOptions,
+    QueueOptions,
+    QueueSourceId,
 } from './types';
 import type { IConfig } from '@/core/config';
 import type { IPluginManager } from '@/core/plugin';
@@ -108,6 +110,14 @@ export class Player implements IPlayer {
     #pendingQueue: MusicItem[] | null = null;
     /** 去抖等待的取消句柄：新变更到来或立即 flush 时中止上一轮 */
     #queueSaveAbort: AbortController | null = null;
+    /**
+     * 当前队列来自哪张列表（见 QueueSourceId）：仅 replaceQueueAndPlay / playAll 带上 sourceId 时记录，
+     * 页面加载更多歌后凭它认领队列（syncQueueFrom）。
+     * null = 队列没有可认领的来源：没带 sourceId 建立过，或建立后已被手动改过（加 / 删 / 清空 / 重新排序）——
+     * 后者是有意为之：用户动过队列后，再自动往里补歌会违背其意图（例如刚删掉的又被加回来）。
+     * 不写入会话：应用重启后不再自动补歌，页面上的列表才是此时唯一可靠的来源
+     */
+    #queueSourceId: QueueSourceId | null = null;
     /**
      * setup 单次 promise：并发 / 重复调用共享同一次初始化（幂等，不重复注册监听 / 不重复恢复）。
      * 仅在初始化**进行中或已成功**时非 null；失败后清回 null，下一次命令会重新初始化
@@ -298,9 +308,11 @@ export class Player implements IPlayer {
     async replaceQueueAndPlay(
         item: MusicItem,
         queue: readonly MusicItem[],
+        options?: QueueOptions,
     ): Promise<void> {
         await this.setup();
         const canonical = this.#replaceQueueWith(item, queue);
+        this.#queueSourceId = options?.sourceId ?? null;
         await this.#slots.play(canonical);
     }
 
@@ -345,7 +357,10 @@ export class Player implements IPlayer {
         return this.#queue.at(this.#queue.indexOf(item)) ?? item;
     }
 
-    async playAll(queue: readonly MusicItem[]): Promise<void> {
+    async playAll(
+        queue: readonly MusicItem[],
+        options?: QueueOptions,
+    ): Promise<void> {
         // 空列表不动播放器：避免清了队列却留下旧 current 的脏状态（正常 UI 也会禁用空歌单的全部播放）
         if (queue.length === 0) {
             return;
@@ -356,6 +371,7 @@ export class Player implements IPlayer {
         if (this.#repeatMode === RepeatMode.Shuffle) {
             this.#queue.shuffle();
         }
+        this.#queueSourceId = options?.sourceId ?? null;
         this.#commitQueue();
         const first = this.#queue.at(0);
         if (first) {
@@ -363,11 +379,34 @@ export class Player implements IPlayer {
         }
     }
 
+    async syncQueueFrom(
+        sourceId: QueueSourceId,
+        list: readonly MusicItem[],
+    ): Promise<number> {
+        // 来源不同 / 队列已被手动改过 / 没有当前曲：都不是「正在播放这张列表」，不动队列
+        if (this.#queueSourceId !== sourceId || this.#currentMusic == null) {
+            return 0;
+        }
+        // append 自带按身份去重：已在队列里的（包括当前曲）不会被重复加入
+        const before = this.#queue.size;
+        this.#queue.append([...list]);
+        const added = this.#queue.size - before;
+        if (added === 0) {
+            return 0;
+        }
+        this.#commitQueue();
+        // 当前曲若正是接入前的最后一首，「下一首」原来是绕回第一首；现在要接着播新接入的
+        await this.#slots.refreshNext();
+        return added;
+    }
+
     // —— 队列 ——
 
     async enqueue(items: MusicItem | MusicItem[]): Promise<void> {
         await this.setup();
         this.#queue.append(toArray(items));
+        // 手动加歌后，队列不再等同于页面上的列表 → 停止自动补齐
+        this.#queueSourceId = null;
         this.#commitQueue();
         await this.#slots.refreshNext();
     }
@@ -375,6 +414,7 @@ export class Player implements IPlayer {
     async enqueueNext(items: MusicItem | MusicItem[]): Promise<void> {
         await this.setup();
         const batch = toArray(items);
+        this.#queueSourceId = null;
         if (this.#currentMusic) {
             this.#queue.insertAfter(this.#currentMusic, batch);
             this.#commitQueue();
@@ -397,6 +437,8 @@ export class Player implements IPlayer {
         if (removedAt < 0) {
             return;
         }
+        // 队列确实变了才放弃来源（没删掉任何东西时队列未变）
+        this.#queueSourceId = null;
         this.#commitQueue();
         if (!wasCurrent) {
             await this.#slots.refreshNext();
@@ -415,6 +457,7 @@ export class Player implements IPlayer {
     async clearQueue(): Promise<void> {
         await this.setup();
         this.#queue.clear();
+        this.#queueSourceId = null;
         this.#commitQueue();
         await this.#slots.reset();
     }

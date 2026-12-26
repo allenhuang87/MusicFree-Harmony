@@ -119,6 +119,12 @@ export function useTopListSource(
           }
         : { fallbackIcon: 'list-music' as const, title: '', details: [] };
 
+    // 列表身份：平台 + 榜单 id。刻意不含 plugin.hash——插件升级后页面会重新加载，
+    // 而播放器记住的是点歌时的身份；带上版本的话两边对不上，队列就不再自动补齐
+    const queueSourceId = item
+        ? `${item.platform}:topList:${item.id}`
+        : undefined;
+
     // 首屏失败 = 报错（isLoadingError = 错且无数据），或 getTopListDetail 首页返回 null；后续页失败只走 pagination footer
     const firstPage = data?.pages[0];
     const initialFailed =
@@ -155,6 +161,7 @@ export function useTopListSource(
                   loadMore,
               }
             : undefined,
+        queueSourceId: canLoad ? queueSourceId : undefined,
         // 榜单无收藏概念：不提供 star → 不渲染收藏按钮
         // 榜单无编辑动作
         overflowActions: [],

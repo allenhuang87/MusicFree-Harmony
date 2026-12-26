@@ -70,6 +70,8 @@ jest.mock('./slots', () => ({
         setup = (options?: unknown) => mockSlotSetup(options);
         play = (item: unknown, options?: unknown) =>
             mockSlotPlay(item, options);
+        refreshNext = jest.fn(async () => undefined);
+        reset = jest.fn(async () => undefined);
         setRate = jest.fn(async () => undefined);
         load = jest.fn(async () => undefined);
         seekTo = jest.fn(async () => undefined);
@@ -711,5 +713,160 @@ describe('内嵌封面回填', () => {
         hooks().onEmbeddedArtwork(item, 'file:///cache/embeddedArtwork/x.jpg');
 
         expect(storeMock.setCurrentMusic).not.toHaveBeenCalled();
+    });
+});
+
+describe('队列自动同步：页面加载更多歌后补齐队列', () => {
+    const song = (id: string): MusicItem =>
+        ({ platform: 'demo', id, title: id } as MusicItem);
+    const PAGE1 = [song('a1'), song('a2'), song('a3')];
+    const PAGE2 = [song('a4'), song('a5')];
+    const SRC = 'demo:topList:100';
+
+    /**
+     * 模拟真实 SlotController 装好曲目后的回报：它经 hooks.onCurrentChange 告诉 Player「当前曲是谁」。
+     * 本文件把整个 slots 模块换成了只记录调用的桩，不会自己发这个回报；
+     * 而同步逻辑要看「有没有当前曲」，所以起播后得补上这一步
+     */
+    function reportCurrent(item: MusicItem | null) {
+        if (!mockSlotHooks) {
+            throw new Error('SlotController 未构造，拿不到 hooks');
+        }
+        (mockSlotHooks.onCurrentChange as (item: MusicItem | null) => void)(item);
+    }
+
+    /** 用一张列表起播（等同页面点歌 / 全部播放），返回播放器 */
+    async function playingFrom(
+        list: MusicItem[],
+        sourceId?: string,
+        at = 0,
+    ) {
+        const { player } = makePlayer();
+        await player.setup();
+        await player.replaceQueueAndPlay(list[at]!, list, { sourceId });
+        reportCurrent(list[at]!);
+        return player;
+    }
+
+    it('来源一致：把列表里尚未入队的歌按列表顺序接到队尾', async () => {
+        const player = await playingFrom(PAGE1, SRC);
+
+        const added = await player.syncQueueFrom(SRC, [...PAGE1, ...PAGE2]);
+
+        expect(added).toBe(2);
+        expect(player.getQueue().map(x => x.id)).toEqual([
+            'a1', 'a2', 'a3', 'a4', 'a5',
+        ]);
+    });
+
+    it('当前曲是接入前的最后一首：接入后「下一首」是新加载的第一首，而不是绕回第一首', async () => {
+        // 这正是用户反馈的现象：播完第 100 首回到第 1 首，而页面上已有第 101 首
+        const { player } = makePlayer();
+        await player.setup();
+        await player.replaceQueueAndPlay(PAGE1[2]!, PAGE1, { sourceId: SRC });
+        reportCurrent(PAGE1[2]!);
+
+        await player.syncQueueFrom(SRC, [...PAGE1, ...PAGE2]);
+
+        // refreshNext 被重新下发过（具体「下一首是谁」由 slots 按 #computeNext 计算，那里另有对应用例）
+        expect(player.getQueue().map(x => x.id)).toEqual([
+            'a1', 'a2', 'a3', 'a4', 'a5',
+        ]);
+        expect(player.getCurrentMusic()?.id).toBe('a3');
+    });
+
+    it('列表没有新歌：不改动队列', async () => {
+        const player = await playingFrom(PAGE1, SRC);
+
+        const added = await player.syncQueueFrom(SRC, [...PAGE1]);
+
+        expect(added).toBe(0);
+        expect(player.getQueue().map(x => x.id)).toEqual(['a1', 'a2', 'a3']);
+    });
+
+    it('来源不一致（另一个页面在加载）：不动队列', async () => {
+        const player = await playingFrom(PAGE1, SRC);
+
+        const added = await player.syncQueueFrom('demo:topList:999', PAGE2);
+
+        expect(added).toBe(0);
+        expect(player.getQueue().map(x => x.id)).toEqual(['a1', 'a2', 'a3']);
+    });
+
+    it('起播时没带来源：之后任何页面加载更多都不动队列', async () => {
+        const player = await playingFrom(PAGE1);
+
+        const added = await player.syncQueueFrom(SRC, [...PAGE1, ...PAGE2]);
+
+        expect(added).toBe(0);
+        expect(player.getQueue().map(x => x.id)).toEqual(['a1', 'a2', 'a3']);
+    });
+
+    it('手动往队列里加过歌：停止自动补齐', async () => {
+        // 否则用户刚整理过的队列会被页面加载悄悄改掉
+        const player = await playingFrom(PAGE1, SRC);
+        await player.enqueue([song('mine')]);
+
+        const added = await player.syncQueueFrom(SRC, [...PAGE1, ...PAGE2]);
+
+        expect(added).toBe(0);
+        expect(player.getQueue().map(x => x.id)).toEqual([
+            'a1', 'a2', 'a3', 'mine',
+        ]);
+    });
+
+    it('从队列里删过歌：停止自动补齐（删掉的不会被加回来）', async () => {
+        const player = await playingFrom(PAGE1, SRC);
+        await player.removeFromQueue({ platform: 'demo', id: 'a2' });
+
+        const added = await player.syncQueueFrom(SRC, [...PAGE1, ...PAGE2]);
+
+        expect(added).toBe(0);
+        expect(player.getQueue().map(x => x.id)).toEqual(['a1', 'a3']);
+    });
+
+    it('要删的歌不在队列里：队列没变，仍可继续自动补齐', async () => {
+        const player = await playingFrom(PAGE1, SRC);
+        await player.removeFromQueue({ platform: 'demo', id: 'nope' });
+
+        const added = await player.syncQueueFrom(SRC, [...PAGE1, ...PAGE2]);
+
+        expect(added).toBe(2);
+    });
+
+    it('清空队列后：不再自动补齐', async () => {
+        const player = await playingFrom(PAGE1, SRC);
+        await player.clearQueue();
+
+        const added = await player.syncQueueFrom(SRC, [...PAGE1, ...PAGE2]);
+
+        expect(added).toBe(0);
+        expect(player.getQueue()).toEqual([]);
+    });
+
+    it('「全部播放」同样记录来源，之后可自动补齐', async () => {
+        const { player } = makePlayer();
+        await player.setup();
+        await player.playAll(PAGE1, { sourceId: SRC });
+        reportCurrent(PAGE1[0]!);
+
+        const added = await player.syncQueueFrom(SRC, [...PAGE1, ...PAGE2]);
+
+        expect(added).toBe(2);
+        expect(player.getQueue().map(x => x.id)).toEqual([
+            'a1', 'a2', 'a3', 'a4', 'a5',
+        ]);
+    });
+
+    it('换到另一张列表起播：来源随之更新，旧页面不能再往里补歌', async () => {
+        const player = await playingFrom(PAGE1, SRC);
+        const OTHER = [song('b1')];
+        await player.replaceQueueAndPlay(OTHER[0]!, OTHER, { sourceId: 'demo:topList:other' });
+        reportCurrent(OTHER[0]!);
+
+        expect(await player.syncQueueFrom(SRC, [...PAGE1, ...PAGE2])).toBe(0);
+        expect(await player.syncQueueFrom('demo:topList:other', [...OTHER, ...PAGE2]))
+            .toBe(2);
+        expect(player.getQueue().map(x => x.id)).toEqual(['b1', 'a4', 'a5']);
     });
 });

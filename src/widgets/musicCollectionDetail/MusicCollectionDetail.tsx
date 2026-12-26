@@ -22,6 +22,7 @@ import { useT } from '@/i18n';
 import { stash } from '@/infra/stash';
 import { mediaKey } from '@/utils/media';
 import { useCurrentMusicKey } from '@/widgets/hooks/useCurrentMusicKey';
+import { useQueueAutoSync } from '@/widgets/hooks/useQueueAutoSync';
 import { MusicRow } from '@/widgets/MusicRow';
 import { showActionSheetPanel } from '@/widgets/overlays/ActionSheetPanel';
 import { showAddToPlaylistPanel } from '@/widgets/overlays/AddToPlaylistPanel';
@@ -69,6 +70,7 @@ export function MusicCollectionDetail({ source }: MusicCollectionDetailProps) {
         retryInitialLoad,
         errorMessage,
         pagination,
+        queueSourceId,
         star,
         sort,
         overflowActions,
@@ -81,6 +83,8 @@ export function MusicCollectionDetail({ source }: MusicCollectionDetailProps) {
 
     const back = useBackAction();
     const navigation = useNavigation();
+    // 本页加载出更多歌时补齐播放队列（仅当正在播放的就是本页列表，判断在播放器里）
+    useQueueAutoSync({ sourceId: queueSourceId, list: musicList });
     const insets = useSafeAreaInsets();
     const layoutClass = useLayoutClass();
     const { width: windowWidth, height: windowHeight } = useWindowDimensions();
@@ -124,9 +128,13 @@ export function MusicCollectionDetail({ source }: MusicCollectionDetailProps) {
 
     const playFrom = useCallback(
         (item: MusicItem) => {
-            player.replaceQueueAndPlay(item, [...musicList]).catch(() => {});
+            // 带上列表身份：之后本页加载出更多歌，播放器据此自动补齐队列
+            const options = queueSourceId ? { sourceId: queueSourceId } : undefined;
+            player
+                .replaceQueueAndPlay(item, [...musicList], options)
+                .catch(() => {});
         },
-        [musicList],
+        [musicList, queueSourceId],
     );
     const addAll = useCallback(() => {
         if (musicList.length > 0) {
@@ -262,6 +270,7 @@ export function MusicCollectionDetail({ source }: MusicCollectionDetailProps) {
                 <ContentColumn kind="list">
                     <PlayAllBar
                         musicList={musicList}
+                        queueSourceId={queueSourceId}
                         onSort={sort ? pickSort : undefined}
                         onMultiSelect={openMultiSelect}
                         sortDisabled={!canEdit}

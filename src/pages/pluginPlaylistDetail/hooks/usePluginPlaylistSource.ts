@@ -191,6 +191,10 @@ export function usePluginPlaylistSource(
                   loadMore,
               }
             : undefined,
+        // 列表身份：平台 + 类型 + id，不含会变的插件版本（原因见 useTopListSource）
+        queueSourceId: item
+            ? `${item.platform}:playlist:${item.id}`
+            : undefined,
         star: item
             ? {
                   isStarred,

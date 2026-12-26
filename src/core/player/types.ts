@@ -46,6 +46,21 @@ export interface PlayOptions {
     preferredLocalPath?: string;
 }
 
+/**
+ * 「这张列表」的身份：页面点歌 / 全部播放时随队列一起交给播放器，
+ * 之后页面加载出更多歌时凭它认领「正在播放的就是我这张列表」（见 syncQueueFrom）
+ *
+ * 取值约定：能唯一区分一张列表、且在加载下一页 / 插件升级后保持不变的字符串，
+ * 例如 `${platform}:${类型}:${列表 id}`。不要把会变的东西（分页页码、插件版本）放进来
+ */
+export type QueueSourceId = string;
+
+/** replaceQueueAndPlay / playAll 的附加选项 */
+export interface QueueOptions {
+    /** 这张列表的身份；给出后，页面加载更多歌时可通过 syncQueueFrom 自动补齐队列 */
+    sourceId?: QueueSourceId;
+}
+
 /** 外部控制器（车机等）的点播请求 */
 export interface ControllerLoadRequest {
     item: MusicItem;
@@ -110,6 +125,7 @@ export interface IPlayer {
     replaceQueueAndPlay(
         item: MusicItem,
         queue: readonly MusicItem[],
+        options?: QueueOptions,
     ): Promise<void>;
     /**
      * 外部控制器点播：按请求改队列并以暂停意图装入当前槽，是否出声由控制器随后决定
@@ -119,7 +135,22 @@ export interface IPlayer {
         request: ControllerLoadRequest,
     ): Promise<ControllerLoadResult>;
     /** 播放整张列表：替换队列并从首起播；随机模式下重洗牌并从随机曲起播（集合「全部播放」入口） */
-    playAll(queue: readonly MusicItem[]): Promise<void>;
+    playAll(queue: readonly MusicItem[], options?: QueueOptions): Promise<void>;
+
+    /**
+     * 页面加载出更多歌后，用它补齐播放队列（「自动同步」）
+     *
+     * 仅当 sourceId 与当前队列的来源一致、且队列自建立以来没被手动改过时才生效：
+     * 把列表里尚未入队的曲目按列表顺序接到队尾，并刷新「下一首」——
+     * 当前曲若正是原来最后一首，播完就接着播新加载的歌，而不是绕回第一首。
+     * 其余情况（来源不同 / 队列被手动加删清过 / 列表没有新歌）什么都不做。
+     *
+     * @returns 实际接入的曲目数；未生效时为 0
+     */
+    syncQueueFrom(
+        sourceId: QueueSourceId,
+        list: readonly MusicItem[],
+    ): Promise<number>;
 
     // —— 队列（都异步：可能触发 setNext / 两槽重建）——
 
