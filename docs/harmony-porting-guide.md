@@ -312,6 +312,8 @@ npm run harmony:apply-compat
 > **最重要的提醒：鸿蒙工程编译时不会重新打包 JS。** 第 ⑦ 步直接使用第 ④ 步产出的 `hermes_bundle.hbc`。**改了任何 JS 代码，都必须重新执行 `npm run bundle:harmony`**，否则装到设备上的还是旧代码。我们在排查问题时曾在这个环节浪费了大量时间：改了代码、重新编译、安装，结果问题依旧——因为设备上运行的始终是一天前的 JS。
 >
 > 同理，应用的显示名称和图标属于原生资源，文案属于 JS 包，两者修改后分别需要重新编译和重新打包。
+>
+> **第 ③ 步也要留意：改了 `src/native/specs` 下的 TurboModule 声明（新增方法、改参数或返回类型）后，要确认胶水代码已重新生成（正常构建会自动执行 codegen；若构建时设置了 `RNOH_SKIP_CODEGEN=1`，则必须手动执行 `npm run harmony:codegen`）。** 旧胶水里没有新方法，JS 调用时会静默失败、不报错。详见 4.7 节的问题 17。
 
 **（2）模拟器需要额外一种架构**
 
@@ -550,6 +552,23 @@ npx react-native bundle-harmony --dev false --js-engine hermes \
 - **原因**：react-native-svg 的构建脚本里，库的搜索路径写死成了 ARM 架构的目录。
 - **解决**：改为根据当前编译的架构选择对应的目录。构建工具提供的架构变量名是 `OHOS_ARCH`。
 
+**问题 17：给 TurboModule 新增方法后，JS 调用它没有反应，也不报错**
+
+- **现象**：在 `src/native/specs/NativeXxx.ts` 里新增一个方法并补上 ArkTS 实现，重新编译安装后，JS 调用这个新方法没有任何效果。日志里只看得到旧方法的调用，看不到新方法；ArkTS 侧的实现也没有被执行。编译过程没有任何报错。
+- **原因**：胶水代码（`harmony/entry/src/main/ets/codegen/generated/` 与 `harmony/entry/src/main/cpp/generated/`）是由 codegen 根据 `src/native/specs` 生成的，不纳入版本管理。这次构建没有重新生成它，设备上用的仍是上一次生成的旧胶水，里面没有新方法。JS 发起调用后，原生一侧找不到对应的方法，这个错误在应用内部被吞掉了，没有冒到日志里。构建没有重新生成胶水代码，通常是因为构建时跳过了 codegen（见下方「解决」中的说明）。
+- **解决**：只要改了 `src/native/specs` 下的任何声明（新增方法、改参数、改返回类型），就必须重新执行 `npm run harmony:codegen`，然后再编译。可以用下面的命令确认生成结果里有没有新方法：
+
+```bash
+# ArkTS 侧
+grep -n "新方法名" harmony/entry/src/main/ets/codegen/generated/turboModules/NativeXxx.ts
+# C++ 侧
+grep -n "新方法名" harmony/entry/src/main/cpp/generated/NativeXxx.cpp
+```
+
+两条命令都能搜到，才说明胶水代码已经更新。
+
+正常情况下，RNOH 的 hvigor 插件在每次构建开始前都会自动执行一次 codegen（无论从 DevEco Studio 还是从命令行 `hvigorw` 构建），所以不必手动执行。但如果构建时设置了环境变量 `RNOH_SKIP_CODEGEN=1`（例如构建环境拦截了 codegen 清理旧产物的操作，见 `harmony/entry/hvigorfile.ts` 中的说明），这一步就会被跳过，必须先手动执行 `npm run harmony:codegen` 再构建。
+
 ---
 
 ## 五、经验总结
@@ -606,6 +625,7 @@ npx react-native bundle-harmony --dev false --js-engine hermes \
 **构建与安装**
 
 - [ ] JS 代码有改动时，已重新执行 `npm run bundle:harmony`
+- [ ] TurboModule 声明有改动时，已重新执行 `npm run harmony:codegen`，并在 ArkTS 与 C++ 两侧的生成文件中确认新方法存在
 - [ ] 新克隆的工程已执行自动链接和胶水代码生成
 - [ ] 安装包内的 JS 包与最新生成的一致
 - [ ] 修改包名后已重新签名

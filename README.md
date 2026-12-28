@@ -102,6 +102,8 @@ npm run harmony:apply-compat
 
 第 1 步不能省略：它生成的三个文件被 `.gitignore` 排除，直接克隆仓库后原生工程无法编译。
 
+第 2 步生成的胶水代码同样不入库。正常构建时 RNOH 的 hvigor 插件会自动执行这一步；但如果构建时设置了环境变量 `RNOH_SKIP_CODEGEN=1`（原因见 `harmony/entry/hvigorfile.ts` 中的注释），这一步会被跳过，此时**修改了 `src/native/specs` 下的 TurboModule 声明（新增方法、改参数或返回类型）之后必须手动重新执行**，否则旧胶水里没有新方法，JS 调用时会静默失败、不报错。
+
 **关于第 4 步**：`react-native-svg` 与 `react-native-safe-area-context` 的鸿蒙移植版自带的 C/C++ 源码在当前 RNOH 版本上无法直接编译，`harmony/entry/src/main/cpp/compat/oh_modules/` 下存放了这些文件的修正副本（每个文件的改动原因见其头部注释）。`npm run harmony:apply-compat` 会把它们复制覆盖到 `harmony/oh_modules/` 中对应的路径。每次重新安装原生依赖（`ohpm install`，或用 DevEco Studio 同步依赖）之后都需要重新执行；若三方库升级后路径变化，脚本会直接报错而不是静默跳过。GitHub Actions 的云端编译执行的也是同一个脚本。
 
 也可以在 GitHub 仓库的 Actions 页面查看云端构建的结果，产物为未签名的 HAP。
