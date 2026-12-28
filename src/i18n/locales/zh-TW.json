@@ -1776,7 +1776,11 @@
             "autoSearch": "歌詞缺失時自動搜尋",
             "autoSearchHint": "目前音源沒有歌詞時，依插件順序從其他已啟用插件尋找相似歌曲的歌詞",
             "floatingLyric": "顯示懸浮歌詞",
-            "floatingLyricSettings": "懸浮歌詞設定"
+            "floatingLyricSettings": "懸浮歌詞設定",
+            "desktopLyric": "顯示桌面歌詞",
+            "desktopLyricHint": "開啟後，歌詞以懸浮窗顯示在系統桌面上。歌詞視窗的樣式和位置由系統決定。",
+            "desktopLyricLock": "鎖定桌面歌詞",
+            "desktopLyricLockHint": "鎖定後歌詞視窗不能被拖動或操作，避免誤觸"
         },
         "car": {
             "section": "車機與藍牙",

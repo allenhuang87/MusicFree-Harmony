@@ -33,4 +33,8 @@ export class SessionLyricTurboModule extends TurboModule implements NativeSessio
   setWholeLyric(platform: string, id: string, lrc: string | null): void {
     SessionLyricState.setWholeLyric(platform, id, lrc);
   }
+
+  setDesktopLyric(enabled: boolean, locked: boolean): void {
+    SessionLyricState.setDesktopLyric(enabled, locked);
+  }
 }

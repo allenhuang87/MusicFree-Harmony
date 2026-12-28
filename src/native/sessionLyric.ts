@@ -37,4 +37,10 @@ export const sessionLyric = {
             requireNative().setWholeLyric(platform, id, lrc);
         }
     },
+    // 仅鸿蒙有系统桌面歌词；Android 的实现没有这个方法，不能调
+    setDesktopLyric: (enabled: boolean, locked: boolean): void => {
+        if ((Platform.OS as string) === 'harmony') {
+            requireNative().setDesktopLyric(enabled, locked);
+        }
+    },
 };

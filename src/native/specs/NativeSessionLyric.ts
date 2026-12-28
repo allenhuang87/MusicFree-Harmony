@@ -13,7 +13,12 @@ export interface Spec extends TurboModule {
      * 歌词或偏移变化时推送、fire-and-forget；原生只对身份相同的当前曲生效
      */
     setWholeLyric(platform: string, id: string, lrc: string | null): void;
+    /**
+     * 系统桌面歌词（HarmonyOS）：enabled 为总开关，locked 为锁定态（禁止拖动与操作歌词窗口）
+     * 歌词内容沿用 setWholeLyric 推来的整首 LRC，不单独下发；Android 无此功能，忽略该调用
+     */
+    setDesktopLyric(enabled: boolean, locked: boolean): void;
 }
 
-// Android-only：用 get（iOS 无此模块，getEnforcing 在 import 期即抛）
+// Android / HarmonyOS：用 get（iOS 无此模块，getEnforcing 在 import 期即抛）
 export default TurboModuleRegistry.get<Spec>('NativeSessionLyric');

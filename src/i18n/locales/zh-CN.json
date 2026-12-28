@@ -1776,7 +1776,11 @@
             "autoSearch": "歌词缺失时自动搜索",
             "autoSearchHint": "当前音源没有歌词时，按插件顺序从其他已启用插件查找相似歌曲的歌词",
             "floatingLyric": "显示悬浮歌词",
-            "floatingLyricSettings": "悬浮歌词设置"
+            "floatingLyricSettings": "悬浮歌词设置",
+            "desktopLyric": "显示桌面歌词",
+            "desktopLyricHint": "开启后，歌词以悬浮窗显示在系统桌面上。歌词窗口的样式和位置由系统决定。",
+            "desktopLyricLock": "锁定桌面歌词",
+            "desktopLyricLockHint": "锁定后歌词窗口不能被拖动或操作，避免误触"
         },
         "car": {
             "section": "车机与蓝牙",

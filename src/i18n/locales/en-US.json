@@ -1917,7 +1917,11 @@
             "autoSearch": "Search for missing lyrics automatically",
             "autoSearchHint": "When the current source has no lyrics, searches other enabled plugins in order for a matching song",
             "floatingLyric": "Show floating lyrics",
-            "floatingLyricSettings": "Floating lyrics settings"
+            "floatingLyricSettings": "Floating lyrics settings",
+            "desktopLyric": "Show desktop lyrics",
+            "desktopLyricHint": "Shows lyrics in a floating window on the system desktop. The window's style and position are controlled by the system.",
+            "desktopLyricLock": "Lock desktop lyrics",
+            "desktopLyricLockHint": "Prevents the lyrics window from being dragged or operated, to avoid accidental touches"
         },
         "car": {
             "section": "Car & Bluetooth",

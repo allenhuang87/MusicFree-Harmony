@@ -11,7 +11,8 @@ import { ActionRow, ControlledSwitchRow, SwitchRow } from './SettingRows';
 import type { ReactElement } from 'react';
 
 /**
- * 歌词分区：自动搜索是跨平台偏好；悬浮歌词两行仅 Android 显示
+ * 歌词分区：自动搜索是跨平台偏好；悬浮歌词两行仅 Android 显示，桌面歌词两行仅 HarmonyOS 显示
+ * 鸿蒙的桌面歌词由系统承载窗口（API 23+），只有开关与锁定两项可控，没有样式设置
  */
 export function LyricSection(): ReactElement {
     const t = useT();
@@ -23,7 +24,32 @@ export function LyricSection(): ReactElement {
                 description={t('settings.lyric.autoSearchHint')}
             />
             {Platform.OS === 'android' ? <AndroidFloatingLyricRows /> : null}
+            {(Platform.OS as string) === 'harmony' ? (
+                <HarmonyDesktopLyricRows />
+            ) : null}
         </Section>
+    );
+}
+
+/**
+ * 鸿蒙系统桌面歌词：总开关沿用 floatingLyric.enabled（与 Android 的悬浮歌词是同一个偏好）。
+ * 没有权限环节，故可用普通 SwitchRow 直写 config；core/sessionLyric 订阅后推给原生
+ */
+function HarmonyDesktopLyricRows(): ReactElement {
+    const t = useT();
+    return (
+        <>
+            <SwitchRow
+                configKey="floatingLyric.enabled"
+                label={t('settings.lyric.desktopLyric')}
+                description={t('settings.lyric.desktopLyricHint')}
+            />
+            <SwitchRow
+                configKey="floatingLyric.harmony.locked"
+                label={t('settings.lyric.desktopLyricLock')}
+                description={t('settings.lyric.desktopLyricLockHint')}
+            />
+        </>
     );
 }
 

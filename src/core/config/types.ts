@@ -127,6 +127,11 @@ export interface ConfigSchema {
     'floatingLyric.statusBar.backgroundOpacity': number;
     /** 状态栏条：归一化纵向锚点 0–1；此形态不可拖，由设置面板写入 */
     'floatingLyric.statusBar.positionY': number;
+    /**
+     * 鸿蒙系统桌面歌词：锁定态（禁止拖动与操作歌词窗口）
+     * 鸿蒙的桌面歌词由系统承载窗口，样式与位置都不可定制，故只有总开关（floatingLyric.enabled）与此项
+     */
+    'floatingLyric.harmony.locked': boolean;
 
     // —— 车机与蓝牙（Android）——
     /** 把当前句写进媒体会话元数据，供车机 / 蓝牙设备显示（锁屏与通知标题随之变为歌词） */
@@ -248,6 +253,7 @@ export const configDefaults: Partial<ConfigSchema> = {
     'floatingLyric.statusBar.fontSize': 14,
     'floatingLyric.statusBar.backgroundOpacity': 0,
     'floatingLyric.statusBar.positionY': 0,
+    'floatingLyric.harmony.locked': false,
     'sessionLyric.enabled': false,
     // audioEffect.eqEnabled 默认关；eqGains/eqPreset 不列默认 → 读回 undefined，setup 按设备段数拉平并落库
     'audioEffect.eqEnabled': false,
@@ -340,6 +346,7 @@ export const configRules = {
     'floatingLyric.statusBar.fontSize': numberInRange(12, 18),
     'floatingLyric.statusBar.backgroundOpacity': numberInRange(0, 0.9),
     'floatingLyric.statusBar.positionY': isUnitInterval,
+    'floatingLyric.harmony.locked': isBoolean,
     'sessionLyric.enabled': isBoolean,
     'audioEffect.eqEnabled': isBoolean,
     'audioEffect.eqGains': (

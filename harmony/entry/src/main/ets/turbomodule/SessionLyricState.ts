@@ -31,25 +31,55 @@ const MAX_WHOLE_LYRIC_CHARS = 16000;
 
 export class SessionLyricState {
   private static enabled: boolean = false;
+  /** 鸿蒙系统桌面歌词：总开关与锁定态（见 NativeSessionLyric.setDesktopLyric） */
+  private static desktopEnabled: boolean = false;
+  private static desktopLocked: boolean = false;
   private static line: LyricLine | null = null;
   private static whole: WholeLyric | null = null;
   private static listeners: Set<() => void> = new Set();
 
-  /** 开关：关掉时清空已有内容，引擎随后会把会话元数据还原成不带歌词的样子 */
+  /** 车载开关：关掉时清空已有内容，引擎随后会把会话元数据还原成不带歌词的样子 */
   static setEnabled(enabled: boolean): void {
     if (SessionLyricState.enabled === enabled) {
       return;
     }
     SessionLyricState.enabled = enabled;
-    if (!enabled) {
-      SessionLyricState.line = null;
-      SessionLyricState.whole = null;
-    }
+    SessionLyricState.clearIfUnused();
     SessionLyricState.notify();
   }
 
   static isEnabled(): boolean {
     return SessionLyricState.enabled;
+  }
+
+  /**
+   * 鸿蒙系统桌面歌词的开关与锁定态。两者任一变化都通知引擎：
+   * 引擎据此调 enableDesktopLyric / setDesktopLyricVisible / setDesktopLyricState
+   */
+  static setDesktopLyric(enabled: boolean, locked: boolean): void {
+    if (SessionLyricState.desktopEnabled === enabled && SessionLyricState.desktopLocked === locked) {
+      return;
+    }
+    SessionLyricState.desktopEnabled = enabled;
+    SessionLyricState.desktopLocked = locked;
+    SessionLyricState.clearIfUnused();
+    SessionLyricState.notify();
+  }
+
+  static isDesktopLyricEnabled(): boolean {
+    return SessionLyricState.desktopEnabled;
+  }
+
+  static isDesktopLyricLocked(): boolean {
+    return SessionLyricState.desktopLocked;
+  }
+
+  /** 车载与桌面歌词都关着时，整首歌词与当前句都没有消费者，清掉以免残留 */
+  private static clearIfUnused(): void {
+    if (!SessionLyricState.enabled && !SessionLyricState.desktopEnabled) {
+      SessionLyricState.line = null;
+      SessionLyricState.whole = null;
+    }
   }
 
   /** 当前曲的当前句；line 为 null 或空白表示此刻没有可显示的行。内容没变时不通知 */
@@ -96,9 +126,12 @@ export class SessionLyricState {
     return line.text;
   }
 
-  /** 整首歌词：条件同 lineFor，没有时返回空串 */
+  /**
+   * 整首歌词：车载或鸿蒙桌面歌词任一开着、且内容属于指定的曲目时返回，否则返回空串
+   * 两者都读会话元数据的 lyric 字段，只是消费方不同（车机 / 锁屏卡片 与 系统桌面歌词窗口）
+   */
   static wholeFor(platform: string, id: string): string {
-    if (!SessionLyricState.enabled) {
+    if (!SessionLyricState.enabled && !SessionLyricState.desktopEnabled) {
       return '';
     }
     const whole = SessionLyricState.whole;

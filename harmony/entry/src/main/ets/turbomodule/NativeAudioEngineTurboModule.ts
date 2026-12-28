@@ -122,6 +122,27 @@ const AV_SESSION_TAG = 'MyMusic';
 const API_VERSION_SINGLE_LYRIC_TEXT = 17;
 const singleLyricTextSupported: boolean = deviceInfo.sdkApiVersion >= API_VERSION_SINGLE_LYRIC_TEXT;
 
+/**
+ * 系统桌面歌词（isDesktopLyricSupported / enableDesktopLyric 等）自 API 23 起提供。
+ * 同样在运行时判断：达不到的系统上整块功能不启用，JS 侧的开关照常可切但不会有任何效果
+ */
+const API_VERSION_DESKTOP_LYRIC = 23;
+const desktopLyricSupported: boolean = deviceInfo.sdkApiVersion >= API_VERSION_DESKTOP_LYRIC;
+
+/** 已应用到会话的桌面歌词状态（本模块私有，与 SDK 的 avSession.DesktopLyricState 不是一回事） */
+interface DesktopLyricState {
+  enabled: boolean;
+  visible: boolean;
+  locked: boolean;
+}
+
+/**
+ * 播放中向会话校准播放位置的最小间隔。
+ * 系统拿到 position + speed 后会自行推算进度，不必每秒都写；但推算会随时间漂移，
+ * 隔一段时间用真实位置纠一次，让桌面歌词与实际听到的对得上
+ */
+const POSITION_SYNC_INTERVAL_MS = 10000;
+
 /** 带错误码的拒绝：RNOH 会把 Error.code 原样传给 JS（见 ArkTSTurboModule.cpp），JS 侧据此判断 E_STOPPED 等 */
 class EngineError extends Error {
   readonly code: string;
@@ -204,6 +225,22 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
   private pendingMetadata: avSession.AVMetadata | null = null;
   /** 是否有一次元数据写入正在进行，用于把写入串行化 */
   private metadataWriting = false;
+  /**
+   * 鸿蒙系统桌面歌词：最近一次成功应用到会话的（启用, 可见, 锁定）。
+   * 用于去重，避免每次歌词变化都重复调 enableDesktopLyric 等接口；null 表示尚未应用过
+   */
+  private desktopLyricApplied: DesktopLyricState | null = null;
+  /** 是否有一次桌面歌词状态应用正在进行，用于把调用串行化 */
+  private desktopLyricApplying = false;
+  /**
+   * 最新一条待写入会话的播放状态（state / speed / position / duration）；会话尚未就绪时先留在这里。
+   * 系统桌面歌词靠它推算当前是哪一句：没有它窗口只会停在歌词第一行
+   */
+  private pendingPlaybackState: avSession.AVPlaybackState | null = null;
+  /** 是否有一次播放状态写入正在进行，用于把写入串行化 */
+  private playbackStateWriting = false;
+  /** 上次向会话校准播放位置的时刻（毫秒时间戳）；播放中每隔一段时间校准一次，抵消系统自行推算的漂移 */
+  private lastPositionSyncAt = 0;
   private rate = 1;
   private volume = 1;
   /**
@@ -235,9 +272,10 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
     this.next.player.setLogger((message: string): void => {
       this.ctx.logger.info(`[next] ${message}`);
     });
-    // 车机歌词：换句或整首歌词变化时刷新会话元数据
+    // 车机歌词 / 鸿蒙桌面歌词：换句、整首歌词或桌面歌词开关变化时刷新会话
     this.unsubscribeLyric = SessionLyricState.subscribe(() => {
       this.syncSessionMetadata();
+      void this.syncDesktopLyric();
     });
   }
 
@@ -378,6 +416,8 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
   seekTo(seconds: number): Promise<void> {
     return this.enqueue(async () => {
       await this.current.player.seekTo(seconds);
+      // 位置跳变后立刻告诉系统，否则它还在按旧位置推算歌词
+      this.syncPlaybackState();
     });
   }
 
@@ -387,6 +427,8 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
     }
     this.rate = rate;
     this.current.player.setRate(rate);
+    // 速度变了，系统推算进度的步长也要跟着变
+    this.syncPlaybackState();
   }
 
   async getRate(): Promise<number> {
@@ -605,6 +647,8 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
     this.syncBackgroundTask();
     // 播放状态决定标题里是否显示当前句，所以状态一变就刷新会话元数据
     this.syncSessionMetadata();
+    // 播放 / 暂停 / 速度变化要立刻告诉系统：桌面歌词与进度条据此推进或停下
+    this.syncPlaybackState();
     this.ctx.rnInstance.emitDeviceEvent('stateChange', { state });
   }
 
@@ -659,7 +703,10 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
       // 标题被歌词占用时，把歌名与歌手一起放进 artist，避免原曲信息从控制中心消失
       artist: showLineInTitle ? [title, artist].filter(part => part !== '').join(' - ') : artist,
       album: item.album ?? '',
-      duration: item.duration ?? 0,
+      // AudioItem.duration 是秒；AVMetadata.duration 的单位是毫秒（此前直接透传，系统侧显示的时长差 1000 倍）
+      duration: item.duration !== undefined && item.duration > 0 ? Math.round(item.duration * 1000) : 0,
+      // 副标题与华为音乐一致：歌手 - 歌名，系统卡片用它作第二行
+      subtitle: [artist, title].filter(part => part !== '').join(' - '),
       lyric: wholeLyric,
     };
     if (singleLyricTextSupported) {
@@ -697,6 +744,138 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
   }
 
   /**
+   * 把桌面歌词的开关 / 可见 / 锁定态应用到会话。
+   *
+   * 规则：
+   * - 系统低于 API 23 时整块功能不启用，什么都不做
+   * - 开关关闭：enableDesktopLyric(false) 一次即可，之后不再调用
+   * - 开关打开：先 enableDesktopLyric(true)，再 setDesktopLyricVisible(true)，
+   *   最后按锁定态调 setDesktopLyricState。顺序不能反：未启用就设可见会报 6600110
+   * 与元数据写入同样串行执行，保证快速切换开关时后到的状态不会被先到的覆盖
+   */
+  private async syncDesktopLyric(): Promise<void> {
+    if (!desktopLyricSupported) {
+      return;
+    }
+    if (this.desktopLyricApplying) {
+      return;
+    }
+    this.desktopLyricApplying = true;
+    try {
+      const session = this.avSession;
+      if (session === null) {
+        return;
+      }
+      const enabled = SessionLyricState.isDesktopLyricEnabled();
+      const locked = SessionLyricState.isDesktopLyricLocked();
+      const next: DesktopLyricState = { enabled: enabled, visible: enabled, locked: locked };
+      const applied = this.desktopLyricApplied;
+      if (applied !== null && applied.enabled === next.enabled &&
+        applied.visible === next.visible && applied.locked === next.locked) {
+        return;
+      }
+      try {
+        if (enabled) {
+          if (applied === null || !applied.enabled) {
+            await session.enableDesktopLyric(true);
+          }
+          if (applied === null || !applied.visible) {
+            await session.setDesktopLyricVisible(true);
+          }
+          if (applied === null || applied.locked !== locked) {
+            await session.setDesktopLyricState({ isLocked: locked });
+          }
+        } else if (applied === null || applied.enabled) {
+          await session.enableDesktopLyric(false);
+        }
+        this.desktopLyricApplied = next;
+        this.trace(`desktop lyric applied, enabled=${enabled} locked=${locked}`);
+      } catch (e) {
+        this.trace(`desktop lyric failed: ${(e as Error).message ?? String(e)}`);
+      }
+    } finally {
+      this.desktopLyricApplying = false;
+    }
+  }
+
+  /**
+   * 把播放状态写进会话（AVPlaybackState）：播放 / 暂停、速度、当前位置、时长。
+   *
+   * 系统桌面歌词与锁屏 / 控制中心的进度条都靠它工作：系统按「position + speed + updateTime」
+   * 自行推算当前进度，再在 LRC 里定位当前句。不写它，桌面歌词只会停在歌词第一行。
+   *
+   * 写入时机：播放状态变化、切歌、seek 后，以及播放中每隔 POSITION_SYNC_INTERVAL_MS 校准一次。
+   * 失败只记录日志，不影响播放
+   */
+  private syncPlaybackState(): void {
+    const player = this.current.player;
+    if (player === null) {
+      this.pendingPlaybackState = null;
+      return;
+    }
+    const durationMs = player.durationMs;
+    const positionMs = Math.max(0, player.currentMs);
+    const state: avSession.AVPlaybackState = {
+      state: this.toAvPlaybackState(),
+      speed: this.state === 'playing' ? this.rate : 0,
+      duration: durationMs > 0 ? durationMs : -1,
+      position: {
+        elapsedTime: positionMs,
+        updateTime: Date.now(),
+      },
+      activeItemId: 1,
+    };
+    this.pendingPlaybackState = state;
+    void this.writePlaybackState();
+  }
+
+  /** 引擎状态 → 系统的 PlaybackState 枚举 */
+  private toAvPlaybackState(): avSession.PlaybackState {
+    switch (this.state) {
+      case 'playing':
+        return avSession.PlaybackState.PLAYBACK_STATE_PLAY;
+      case 'paused':
+        return avSession.PlaybackState.PLAYBACK_STATE_PAUSE;
+      case 'buffering':
+        return avSession.PlaybackState.PLAYBACK_STATE_BUFFERING;
+      case 'loading':
+        return avSession.PlaybackState.PLAYBACK_STATE_PREPARE;
+      case 'error':
+        return avSession.PlaybackState.PLAYBACK_STATE_ERROR;
+      case 'stopped':
+        return avSession.PlaybackState.PLAYBACK_STATE_STOP;
+      default:
+        return avSession.PlaybackState.PLAYBACK_STATE_INITIAL;
+    }
+  }
+
+  /** 把最新的一条播放状态写入会话；同一时刻只允许一次写入在进行 */
+  private async writePlaybackState(): Promise<void> {
+    if (this.playbackStateWriting) {
+      return;
+    }
+    this.playbackStateWriting = true;
+    try {
+      const session = this.avSession;
+      if (session === null) {
+        return;
+      }
+      while (this.pendingPlaybackState !== null) {
+        const state = this.pendingPlaybackState;
+        this.pendingPlaybackState = null;
+        try {
+          await session.setAVPlaybackState(state);
+          this.lastPositionSyncAt = Date.now();
+        } catch (e) {
+          this.trace(`playback state failed: ${(e as Error).message ?? String(e)}`);
+        }
+      }
+    } finally {
+      this.playbackStateWriting = false;
+    }
+  }
+
+  /**
    * 确保媒体会话存在并处于激活状态。整次播放期间复用同一个会话；
    * 创建与激活串行执行，避免状态快速切换时重复创建。失败只记录日志，不影响播放本身。
    */
@@ -716,6 +895,8 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
       this.trace('avsession activated');
       // 会话是异步创建的：当前曲与歌词可能早已就位，这里补写一次
       this.syncSessionMetadata();
+      this.syncPlaybackState();
+      void this.syncDesktopLyric();
     } catch (e) {
       this.trace(`avsession activate failed: ${(e as Error).message ?? String(e)}`);
     } finally {
@@ -989,6 +1170,11 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
       duration: durationMs > 0 ? durationMs / 1000 : 0,
       buffered: this.current.player.bufferedMs / 1000,
     };
+    // 播放中定期把真实位置校准给系统（系统平时自行推算）；不受下面 JS 侧 ack 节流的影响
+    if (this.state === 'playing' &&
+      Date.now() - this.lastPositionSyncAt >= POSITION_SYNC_INTERVAL_MS) {
+      this.syncPlaybackState();
+    }
     if (this.outstandingDelivery !== null) {
       // 上一条尚未被 ack：只保留最新样本，ack 后补发
       this.latestProgress = progress;
