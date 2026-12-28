@@ -1,7 +1,7 @@
 /**
- * 车机 / 蓝牙歌词协调器（Android-only 副作用 core）：开关开着时把当前句推给原生，
+ * 车机 / 蓝牙歌词协调器（Android / HarmonyOS 副作用 core）：开关开着时把当前句和整首歌词推给原生，
  * 由原生写进媒体会话元数据（车机、蓝牙设备、锁屏与通知都读这份元数据）
- * 只按换句推送：同一首歌的同一句不重发；切歌后旧句作废，等新歌的内容到来
+ * 只按变化推送：同一首歌的同一句、同一份整首歌词不重发；切歌后旧内容作废，等新歌的内容到来
  */
 import { os } from '@/infra/device';
 import { sessionLyric as nativeSessionLyric } from '@/native/sessionLyric';
@@ -16,6 +16,12 @@ const SESSION_LYRIC_KEYS = [
     'sessionLyric.enabled',
 ] as const satisfies readonly ConfigKey[];
 
+/**
+ * 提供会话歌词原生实现的平台。鸿蒙版把歌词写进 AVSession 元数据的 singleLyricText / lyric；
+ * iOS 没有对应模块，保持为空操作
+ */
+const SESSION_LYRIC_SUPPORTED = os === 'android' || os === 'harmony';
+
 /** 内容里可显示的那一句；空白行（间奏占位）按无行处理，原生回退为歌名 */
 export function lineTextOf(content: LyricContent): string | null {
     if (content.kind !== 'line') {
@@ -26,7 +32,7 @@ export function lineTextOf(content: LyricContent): string | null {
 }
 
 export interface ISessionLyric {
-    /** 启动：订阅开关 / 当前歌 / 歌词内容并同步一次开关；幂等；非 Android 为空操作 */
+    /** 启动：订阅开关 / 当前歌 / 歌词内容并同步一次开关；幂等；不支持的平台为空操作 */
     setup(): void;
     /** 停止：退订（主要供测试，生产随进程存活）；不改原生状态 */
     dispose(): void;
@@ -49,8 +55,13 @@ export class SessionLyric implements ISessionLyric {
     #enabled = false;
     #current: MusicItem | null = null;
     #content: LyricContent = { kind: 'none' };
+    /** 当前曲的整首歌词（见 ILyric.subscribeSyncedLrc）；只在开关开着时订阅，关着时不生成 */
+    #lrc: string | null = null;
+    #unsubLrc: (() => void) | null = null;
     /** 最近一次推给原生的（曲目, 句子）；开关切换与切歌时作废 */
     #sent: { ref: MediaRef; text: string | null } | null = null;
+    /** 最近一次推给原生的（曲目, 整首歌词）；同上 */
+    #sentLrc: { ref: MediaRef; lrc: string | null } | null = null;
 
     constructor(deps: SessionLyricDeps) {
         this.#config = deps.config;
@@ -59,7 +70,7 @@ export class SessionLyric implements ISessionLyric {
     }
 
     setup(): void {
-        if (os !== 'android' || this.#started) {
+        if (!SESSION_LYRIC_SUPPORTED || this.#started) {
             return;
         }
         this.#started = true;
@@ -74,6 +85,7 @@ export class SessionLyric implements ISessionLyric {
                 this.#player.subscribeCurrentMusic(item => {
                     this.#current = item;
                     this.#guard(() => this.#pushLine());
+                    this.#guard(() => this.#pushLrc());
                 }),
             );
             this.#unsubs.push(
@@ -91,11 +103,13 @@ export class SessionLyric implements ISessionLyric {
     }
 
     dispose(): void {
+        this.#stopLrc();
         this.#unsubs.forEach(unsub => unsub());
         this.#unsubs = [];
         this.#started = false;
         this.#enabled = false;
         this.#sent = null;
+        this.#sentLrc = null;
     }
 
     /** 订阅回调里的桥接失败不外抛（会打断别的订阅者）；去重状态未提交，下次变化自然重试 */
@@ -116,7 +130,24 @@ export class SessionLyric implements ISessionLyric {
         nativeSessionLyric.setEnabled(enabled);
         this.#enabled = enabled;
         this.#sent = null;
+        this.#sentLrc = null;
+        // 先订阅整首歌词再推当前句：推句失败时订阅已建立，不会漏掉
+        if (enabled) {
+            // 订阅即回放当前快照，随即推一次
+            this.#unsubLrc ??= this.#lyric.subscribeSyncedLrc(lrc => {
+                this.#lrc = lrc;
+                this.#guard(() => this.#pushLrc());
+            });
+        } else {
+            this.#stopLrc();
+        }
         this.#pushLine();
+    }
+
+    #stopLrc(): void {
+        this.#unsubLrc?.();
+        this.#unsubLrc = null;
+        this.#lrc = null;
     }
 
     #pushLine(): void {
@@ -133,6 +164,23 @@ export class SessionLyric implements ISessionLyric {
         this.#sent = {
             ref: { platform: current.platform, id: current.id },
             text,
+        };
+    }
+
+    #pushLrc(): void {
+        const current = this.#current;
+        if (!this.#enabled || !current) {
+            return;
+        }
+        const lrc = this.#lrc;
+        const sent = this.#sentLrc;
+        if (sent && sent.lrc === lrc && isSameMediaRef(sent.ref, current)) {
+            return;
+        }
+        nativeSessionLyric.setWholeLyric(current.platform, current.id, lrc);
+        this.#sentLrc = {
+            ref: { platform: current.platform, id: current.id },
+            lrc,
         };
     }
 }

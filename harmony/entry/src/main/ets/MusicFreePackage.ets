@@ -6,9 +6,10 @@
  *
  * 两类登记：
  * - 已实现：MusicFreeKv（键值存储）、NativeTimer（定时）、NativeAudioEngine（音频播放，基于 AVPlayer）、
- *   NativeSystem（退出应用、沉浸式系统栏、网络类型等 OS 门与动作）、NativeSharedStorage（文件另存 / 路径还原）。
+ *   NativeSystem（退出应用、沉浸式系统栏、网络类型等 OS 门与动作）、NativeSharedStorage（文件另存 / 路径还原）、
+ *   NativeSessionLyric（车机 / 蓝牙歌词，写入媒体会话元数据）。
  * - 存根（鸿蒙版尚未实现，模块存在但功能不可用）：NativeAppWidget、NativeArchive、NativeAudioTags、
- *   NativeDownloadEngine、NativeFloatingLyric、NativeMediaLibrary、NativeMediaScanner、NativeSessionLyric。
+ *   NativeDownloadEngine、NativeFloatingLyric、NativeMediaLibrary、NativeMediaScanner。
  *   见 ./turbomodule/UnimplementedStubTurboModules.ts 的说明——只要有 codegen 包装的模块都必须有 ArkTS 实现，
  *   否则 JS 取模块时 RNOH 会抛出致命错误，应用无法启动。
  *
@@ -25,13 +26,13 @@ import { NativeSystemTurboModule } from './turbomodule/NativeSystemTurboModule';
 import { NativeDownloadEngineTurboModule } from './turbomodule/NativeDownloadEngineTurboModule';
 import { NativeSharedStorageTurboModule } from './turbomodule/NativeSharedStorageTurboModule';
 import { NativeMediaScannerTurboModule } from './turbomodule/NativeMediaScannerTurboModule';
+import { SessionLyricTurboModule } from './turbomodule/SessionLyricTurboModule';
 import {
   NativeAppWidgetTurboModule,
   NativeArchiveTurboModule,
   NativeAudioTagsTurboModule,
   NativeFloatingLyricTurboModule,
   NativeMediaLibraryTurboModule,
-  NativeSessionLyricTurboModule,
 } from './turbomodule/UnimplementedStubTurboModules';
 
 /** 本工程登记的全部 TurboModule 名字（须与 src/native/specs 下的声明一一对应） */
@@ -48,7 +49,7 @@ const MODULE_NAMES: string[] = [
   NativeFloatingLyricTurboModule.NAME,
   NativeMediaLibraryTurboModule.NAME,
   NativeMediaScannerTurboModule.NAME,
-  NativeSessionLyricTurboModule.NAME,
+  SessionLyricTurboModule.NAME,
 ];
 
 class MusicFreeTurboModulesFactory extends TurboModulesFactory {
@@ -66,6 +67,8 @@ class MusicFreeTurboModulesFactory extends TurboModulesFactory {
         return new NativeSharedStorageTurboModule(this.ctx);
       case NativeMediaScannerTurboModule.NAME:
         return new NativeMediaScannerTurboModule(this.ctx);
+      case SessionLyricTurboModule.NAME:
+        return new SessionLyricTurboModule(this.ctx);
       // —— 以下为存根：鸿蒙版尚未实现 ——
       case NativeAppWidgetTurboModule.NAME:
         return new NativeAppWidgetTurboModule(this.ctx);
@@ -79,8 +82,6 @@ class MusicFreeTurboModulesFactory extends TurboModulesFactory {
         return new NativeFloatingLyricTurboModule(this.ctx);
       case NativeMediaLibraryTurboModule.NAME:
         return new NativeMediaLibraryTurboModule(this.ctx);
-      case NativeSessionLyricTurboModule.NAME:
-        return new NativeSessionLyricTurboModule(this.ctx);
       default:
         return null;
     }

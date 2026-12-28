@@ -79,8 +79,10 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
         titleKey: 'settings.car.section',
         icon: 'car',
         Component: CarSection,
-        // CarSection：依赖 Android 媒体会话，iOS 整块不渲染
-        visible: Platform.OS === 'android',
+        // CarSection：依赖媒体会话（Android 的 MediaSession / HarmonyOS 的 AVSession），iOS 整块不渲染
+        visible:
+            Platform.OS === 'android' ||
+            (Platform.OS as string) === 'harmony',
     },
     {
         key: 'playlist',

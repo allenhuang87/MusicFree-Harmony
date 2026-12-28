@@ -9,11 +9,12 @@ import type { ReactElement } from 'react';
 
 /**
  * 车机与蓝牙分区：在车机 / 蓝牙设备上显示歌词
- * 依赖 Android 媒体会话，iOS 整块不渲染
+ * 依赖媒体会话（Android 的 MediaSession / HarmonyOS 的 AVSession），iOS 整块不渲染
  */
 export function CarSection(): ReactElement | null {
     const t = useT();
-    if (Platform.OS !== 'android') {
+    // RN 的类型定义只列了官方平台，鸿蒙由 RNOH 在运行时设置，故先转成 string 再比较
+    if (Platform.OS !== 'android' && (Platform.OS as string) !== 'harmony') {
         return null;
     }
     return (

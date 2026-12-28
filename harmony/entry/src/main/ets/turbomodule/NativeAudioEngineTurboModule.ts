@@ -17,16 +17,19 @@
  * 鸿蒙版的简化（相对 Android 的 ExoPlayer 实现）：
  * - 不做边下边播的字节缓存（cacheEnabled 仅记录，getCacheSize 恒为 0）
  * - 不做音效链（fx* 系列为 no-op，与 iOS 一致）
- * - 不做通知栏 / 锁屏控制（AVSession 待后续接入）；自定义通知按钮与内嵌封面事件暂不发
+ * - 媒体会话（AVSession）：用于后台播放，并把当前曲的信息与歌词写进会话元数据，供锁屏 / 控制中心与车机读取；
+ *   自定义通知按钮与内嵌封面事件暂不发
  */
 
 import { TurboModule, type TurboModuleContext } from '@rnoh/react-native-openharmony/ts';
 import type { NativeAudioEngine } from '../codegen/generated/turboModules/NativeAudioEngine';
 import { AudioPlayerSlot, type PlayerCallbacks } from './audio/AudioPlayerSlot';
+import { SessionLyricState } from './SessionLyricState';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { wantAgent } from '@kit.AbilityKit';
 import { avSession } from '@kit.AVSessionKit';
 import { audio } from '@kit.AudioKit';
+import { deviceInfo } from '@kit.BasicServicesKit';
 
 type Spec = NativeAudioEngine.Spec;
 type AudioItem = NativeAudioEngine.AudioItem;
@@ -112,6 +115,13 @@ const AV_SESSION_TYPE_AUDIO = 'audio';
 /** 媒体会话的标签，仅用于系统侧识别，不向用户显示 */
 const AV_SESSION_TAG = 'MyMusic';
 
+/**
+ * AVMetadata.singleLyricText（当前单句歌词）自 API 17 起提供。本应用的最低兼容版本更低，
+ * 所以在运行时按系统版本判断：达不到的系统上只写标题与整首歌词（这两个字段自 API 10 起可用）
+ */
+const API_VERSION_SINGLE_LYRIC_TEXT = 17;
+const singleLyricTextSupported: boolean = deviceInfo.sdkApiVersion >= API_VERSION_SINGLE_LYRIC_TEXT;
+
 /** 带错误码的拒绝：RNOH 会把 Error.code 原样传给 JS（见 ArkTSTurboModule.cpp），JS 侧据此判断 E_STOPPED 等 */
 class EngineError extends Error {
   readonly code: string;
@@ -190,6 +200,10 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
   private avSession: avSession.AVSession | null = null;
   /** 媒体会话的创建 / 激活 / 停用是否正在进行，避免状态快速切换时重复发起 */
   private avSessionBusy = false;
+  /** 最新一条待写入会话的元数据；会话尚未就绪时先留在这里，会话激活后补写 */
+  private pendingMetadata: avSession.AVMetadata | null = null;
+  /** 是否有一次元数据写入正在进行，用于把写入串行化 */
+  private metadataWriting = false;
   private rate = 1;
   private volume = 1;
   /**
@@ -209,6 +223,8 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
   private operationChain: Promise<void> = Promise.resolve();
   /** 已为哪个 slotId 发过 started 事件（一次 load 只发一次） */
   private startedSlotId: number | null = null;
+  /** 歌词内容变化的退订函数；引擎销毁时调用，避免共享状态里留下对已销毁引擎的引用 */
+  private unsubscribeLyric: (() => void) | null = null;
 
   constructor(ctx: TurboModuleContext) {
     super(ctx);
@@ -218,6 +234,10 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
     });
     this.next.player.setLogger((message: string): void => {
       this.ctx.logger.info(`[next] ${message}`);
+    });
+    // 车机歌词：换句或整首歌词变化时刷新会话元数据
+    this.unsubscribeLyric = SessionLyricState.subscribe(() => {
+      this.syncSessionMetadata();
     });
   }
 
@@ -441,6 +461,7 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
   async updateMeta(item: AudioItem): Promise<void> {
     if (this.current.item !== null && this.current.item.slotId === item.slotId) {
       this.current.item = item;
+      this.syncSessionMetadata();
     } else if (this.next.item !== null && this.next.item.slotId === item.slotId) {
       this.next.item = item;
     }
@@ -493,10 +514,12 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
     return Promise.reject(new EngineError('E_FX_UNSUPPORTED', '鸿蒙版不提供音效'));
   }
 
-  __onDestroy__() {
-    super.__onDestroy__();
-    this.cancelPendingResolves();
-    this.stopProgressLoop();
+    __onDestroy__() {
+      super.__onDestroy__();
+      this.unsubscribeLyric?.();
+      this.unsubscribeLyric = null;
+      this.cancelPendingResolves();
+      this.stopProgressLoop();
     this.current.player.release().catch(() => undefined);
     this.next.player.release().catch(() => undefined);
   }
@@ -580,6 +603,8 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
       this.playWhenReady = false;
     }
     this.syncBackgroundTask();
+    // 播放状态决定标题里是否显示当前句，所以状态一变就刷新会话元数据
+    this.syncSessionMetadata();
     this.ctx.rnInstance.emitDeviceEvent('stateChange', { state });
   }
 
@@ -602,6 +627,76 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
   }
 
   /**
+   * 更新媒体会话的元数据（当前曲的信息 + 歌词）。
+   *
+   * 写入时机：切歌、播放状态变化、歌词内容变化，以及会话刚创建好的时候——后一种是因为会话是异步创建的，
+   * 歌词可能先于会话到达，所以先把最新内容存进 pendingMetadata，会话就绪后补写。
+   *
+   * 歌词部分的规则与 Android 版一致：
+   * - 只有引擎实际处于播放中、且歌词属于当前曲时，才把当前句写进标题，同时写入 singleLyricText；
+   *   暂停、停止、加载中一律还原为原来的歌名，避免暂停后标题停留在某一句上
+   * - 整首歌词（行级 LRC）只要属于当前曲就写入 lyric，与播放状态无关
+   * - 车载歌词开关关闭时两个字段都不写，标题恢复为歌名
+   * 其中「当前句写进标题」供只读标题的车机使用，不依赖较新的系统版本。
+   *
+   * 失败只记录日志，不影响播放。串行执行：快速换句时保证后写的内容不会被先发的覆盖
+   */
+  private syncSessionMetadata(): void {
+    const item = this.current.item;
+    if (item === null) {
+      this.pendingMetadata = null;
+      return;
+    }
+    const title = item.title ?? '';
+    const artist = item.artist ?? '';
+    const wholeLyric = SessionLyricState.wholeFor(item.platform, item.id);
+    const playing = this.state === 'playing';
+    const lineText = playing ? SessionLyricState.lineFor(item.platform, item.id) : '';
+    const showLineInTitle = lineText !== '';
+    const metadata: avSession.AVMetadata = {
+      assetId: `${item.platform}:${item.id}`,
+      title: showLineInTitle ? lineText : title,
+      // 标题被歌词占用时，把歌名与歌手一起放进 artist，避免原曲信息从控制中心消失
+      artist: showLineInTitle ? [title, artist].filter(part => part !== '').join(' - ') : artist,
+      album: item.album ?? '',
+      duration: item.duration ?? 0,
+      lyric: wholeLyric,
+    };
+    if (singleLyricTextSupported) {
+      metadata.singleLyricText = lineText;
+    }
+    this.pendingMetadata = metadata;
+    void this.writeSessionMetadata();
+  }
+
+  /** 把最新的一条元数据写入会话；同一时刻只允许一次写入在进行 */
+  private async writeSessionMetadata(): Promise<void> {
+    if (this.metadataWriting) {
+      return;
+    }
+    this.metadataWriting = true;
+    try {
+      const session = this.avSession;
+      if (session === null) {
+        return;
+      }
+      while (this.pendingMetadata !== null) {
+        const metadata = this.pendingMetadata;
+        this.pendingMetadata = null;
+        const showLineInTitle = metadata.singleLyricText !== undefined && metadata.singleLyricText !== '';
+        try {
+          await session.setAVMetadata(metadata);
+          this.trace(`session metadata updated, lyricInTitle=${showLineInTitle}`);
+        } catch (e) {
+          this.trace(`session metadata failed: ${(e as Error).message ?? String(e)}`);
+        }
+      }
+    } finally {
+      this.metadataWriting = false;
+    }
+  }
+
+  /**
    * 确保媒体会话存在并处于激活状态。整次播放期间复用同一个会话；
    * 创建与激活串行执行，避免状态快速切换时重复创建。失败只记录日志，不影响播放本身。
    */
@@ -619,6 +714,8 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
       await session.activate();
       this.avSession = session;
       this.trace('avsession activated');
+      // 会话是异步创建的：当前曲与歌词可能早已就位，这里补写一次
+      this.syncSessionMetadata();
     } catch (e) {
       this.trace(`avsession activate failed: ${(e as Error).message ?? String(e)}`);
     } finally {
