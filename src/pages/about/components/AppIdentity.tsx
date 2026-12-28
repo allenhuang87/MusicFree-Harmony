@@ -11,7 +11,6 @@ import { useOrientation } from '@/hooks/useOrientation';
 import { useT } from '@/i18n';
 import { copyText } from '@/infra/clipboard';
 import { appVersion } from '@/infra/device';
-import { APP_NAME } from '@/infra/appName';
 
 import { useCheckUpdate } from '../hooks/useCheckUpdate';
 
@@ -33,7 +32,7 @@ export function AppIdentity() {
     const { checking, checkUpdate } = useCheckUpdate();
 
     const copyVersion = () => {
-        copyText(`${APP_NAME} ${appVersion}`)
+        copyText(`${t('about.appName')} ${appVersion}`)
             .then(() => {
                 showToast(t('about.versionCopied'), { type: 'success' });
             })
@@ -53,7 +52,7 @@ export function AppIdentity() {
             />
             <View style={landscape ? styles.textsLandscape : styles.texts}>
                 <Text size="xl" weight="bold">
-                    {APP_NAME}
+                    {t('about.appName')}
                 </Text>
                 <Pressable
                     onPress={copyVersion}

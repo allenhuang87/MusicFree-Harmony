@@ -332,6 +332,25 @@ export default function AboutScreen() {
                             onPress={() => openLink(officialLinks.license)}
                             accessibilityHint={t('about.a11y.externalLinkHint')}
                         />
+                        {/* 鸿蒙版是移植作品：保留原项目出处（协议要求再分发时保留来源） */}
+                        {harmony ? (
+                            <ListItem
+                                title={
+                                    <Text>{t('about.harmony.upstreamProject')}</Text>
+                                }
+                                subtitle={
+                                    <Text size="sm" color="textSecondary">
+                                        {officialLinks.repository}
+                                    </Text>
+                                }
+                                trailing={externalLinkIcon}
+                                trailingInline
+                                onPress={() => openLink(officialLinks.repository)}
+                                accessibilityHint={t(
+                                    'about.a11y.externalLinkHint',
+                                )}
+                            />
+                        ) : null}
                         {harmony ? (
                             <ListItem
                                 title={

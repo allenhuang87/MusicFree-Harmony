@@ -1420,6 +1420,7 @@
         "downloadAddress": "下载地址 {number}"
     },
     "about": {
+        "appName": "我的音乐",
         "versionCopied": "已复制版本信息",
         "section": {
             "author": "作者",
@@ -1459,6 +1460,7 @@
         },
         "harmony": {
             "authorName": "Allen",
+            "upstreamProject": "原项目",
             "wordsTitle": "关于鸿蒙版",
             "wordsBody": "该版本使用开源软件 **MusicFree** 进行鸿蒙版本的移植，**不做商业用途**。\n\n- 原软件作者：**猫头猫**，原项目以 AGPL-3.0 协议开源\n- 鸿蒙版遵循同一开源协议，源代码同样公开，可自由用于学习与交流\n- 不得将本软件或其衍生版本用于商业用途\n\n**本软件仍在持续优化中**，使用中遇到问题或有改进建议，欢迎到 GitHub 反馈：\n[{repo}]({repo})\n\n感谢原作者的开源精神，也感谢每一位使用和反馈的朋友。",
             "termsTitle": "开源与移植说明",

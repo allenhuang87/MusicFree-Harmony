@@ -110,7 +110,7 @@ const WANT_AGENT_REQUEST_CODE = 0;
  */
 const AV_SESSION_TYPE_AUDIO = 'audio';
 /** 媒体会话的标签，仅用于系统侧识别，不向用户显示 */
-const AV_SESSION_TAG = 'MusicFree';
+const AV_SESSION_TAG = 'MyMusic';
 
 /** 带错误码的拒绝：RNOH 会把 Error.code 原样传给 JS（见 ArkTSTurboModule.cpp），JS 侧据此判断 E_STOPPED 等 */
 class EngineError extends Error {

@@ -1478,6 +1478,7 @@
         "downloadAddress": "Download link {number}"
     },
     "about": {
+        "appName": "My Music",
         "versionCopied": "Version info copied",
         "section": {
             "author": "Author",
@@ -1517,6 +1518,7 @@
         },
         "harmony": {
             "authorName": "Allen",
+            "upstreamProject": "Original project",
             "wordsTitle": "About the HarmonyOS edition",
             "wordsBody": "This edition is a port of the open-source app **MusicFree** for HarmonyOS. **It is not for commercial use.**\n\n- Original author: **maotoumao**; the original project is open source under AGPL-3.0\n- This port follows the same license: the source code is public and free to use for learning and sharing\n- Neither this app nor any derivative may be used commercially\n\n**This app is still being improved.** If you run into a problem or have a suggestion, please report it on GitHub:/n[{repo}]({repo})/n/nThanks to the original author for open-sourcing the project, and to everyone who uses it and reports issues.",
             "termsTitle": "Open source & porting notes",
