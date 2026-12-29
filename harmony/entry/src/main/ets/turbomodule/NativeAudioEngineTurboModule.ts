@@ -10,6 +10,7 @@
  * - 进度流控：按 progressIntervalMs 周期发 progress 事件，每条带递增的 deliveryId；JS 消费完调
  *   ackProgress 放行下一条，避免 JS 繁忙时事件堆积
  * - 音频焦点：来电、其他应用抢占等情况经 audioInterrupt 事件转发为 remote 事件，由 JS 决定后续
+ * - 蓝牙断开：蓝牙音频设备断开且正在播放时暂停，同样转发为 remote pause 事件（见 startBluetoothDisconnectWatch）
  *
  * 事件名不带 on 前缀（stateChange 而非 onStateChange），这是 RNOH 上 TurboModule 事件的约定，
  * JS 侧适配见 src/native/audioEngine.ts 的 subscribe()。
@@ -264,6 +265,8 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
   private startedSlotId: number | null = null;
   /** 歌词内容变化的退订函数；引擎销毁时调用，避免共享状态里留下对已销毁引擎的引用 */
   private unsubscribeLyric: (() => void) | null = null;
+  /** 蓝牙断开监听的回调；注销时要传入同一个引用，故单独保存 */
+  private onDeviceChange: ((action: audio.DeviceChangeAction) => void) | null = null;
 
   constructor(ctx: TurboModuleContext) {
     super(ctx);
@@ -299,6 +302,7 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
     await Promise.all([this.current.player.create(), this.next.player.create()]);
     this.bindSlotCallbacks(this.current, true);
     this.bindSlotCallbacks(this.next, false);
+    this.startBluetoothDisconnectWatch();
     this.trace('setup done');
   }
 
@@ -562,10 +566,78 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
       super.__onDestroy__();
       this.unsubscribeLyric?.();
       this.unsubscribeLyric = null;
+      this.stopBluetoothDisconnectWatch();
       this.cancelPendingResolves();
       this.stopProgressLoop();
     this.current.player.release().catch(() => undefined);
     this.next.player.release().catch(() => undefined);
+  }
+
+  // ———————————————————————— 蓝牙断开自动暂停 ————————————————————————
+
+  /**
+   * 监听输出音频设备的连接状态：蓝牙音频设备断开时暂停播放。
+   *
+   * 只在「断开的是蓝牙音频设备」且「当前正在播放」时才暂停——
+   * 蓝牙键盘、鼠标等非音频设备断开，或者断开时音乐本就从扬声器播放，都不该打断播放。
+   * 暂停后与音频焦点被打断走同一条通道（remote pause），由 JS 更新播放状态；
+   * 与来电等打断不同，蓝牙重新连接后不会自动续播。
+   *
+   * 注册失败只记日志，不影响播放
+   */
+  private startBluetoothDisconnectWatch(): void {
+    if (this.onDeviceChange !== null) {
+      return;
+    }
+    try {
+      const routing = audio.getAudioManager().getRoutingManager();
+      this.onDeviceChange = (action: audio.DeviceChangeAction): void => {
+        this.onOutputDeviceChange(action);
+      };
+      routing.on('deviceChange', audio.DeviceFlag.OUTPUT_DEVICES_FLAG, this.onDeviceChange);
+      this.trace('bluetooth disconnect watch started');
+    } catch (e) {
+      this.onDeviceChange = null;
+      this.trace(`bluetooth disconnect watch failed: ${(e as Error).message ?? String(e)}`);
+    }
+  }
+
+  /** 注销监听；未注册时不做任何事 */
+  private stopBluetoothDisconnectWatch(): void {
+    if (this.onDeviceChange === null) {
+      return;
+    }
+    try {
+      audio.getAudioManager().getRoutingManager().off('deviceChange', this.onDeviceChange);
+    } catch (e) {
+      this.trace(`bluetooth disconnect watch stop failed: ${(e as Error).message ?? String(e)}`);
+    }
+    this.onDeviceChange = null;
+  }
+
+  /** 设备连接状态变化的回调：只处理「断开」且其中含蓝牙音频设备的情况 */
+  private onOutputDeviceChange(action: audio.DeviceChangeAction): void {
+    if (action.type !== audio.DeviceChangeType.DISCONNECT) {
+      return;
+    }
+    const isBluetoothAudio = action.deviceDescriptors.some((d: audio.AudioDeviceDescriptor): boolean => {
+      return d.deviceType === audio.DeviceType.BLUETOOTH_SCO || d.deviceType === audio.DeviceType.BLUETOOTH_A2DP;
+    });
+    if (!isBluetoothAudio) {
+      return;
+    }
+    this.trace(`bluetooth audio disconnected, state=${this.state}`);
+    if (this.state !== 'playing' && this.state !== 'buffering') {
+      return;
+    }
+    // 蓝牙重连后不自动续播：这与来电打断不同，用户主动断开通常就是要停下来
+    this.resumeOnFocusGain = false;
+    this.playWhenReady = false;
+    this.current.player.pause().catch((e: Error): void => {
+      this.trace(`bluetooth disconnect pause failed: ${e.message ?? String(e)}`);
+    });
+    this.setState('paused');
+    this.ctx.rnInstance.emitDeviceEvent('remote', { command: 'pause', payload: { permanent: false } });
   }
 
   // ———————————————————————— 内部实现 ————————————————————————
