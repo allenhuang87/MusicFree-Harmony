@@ -37,36 +37,9 @@
           "when": "always"
         }
       },
-      {
-        "name": "ohos.permission.READ_AUDIO",
-        "reason": "$string:perm_audio",
-        "usedScene": {
-          "abilities": [
-            "EntryAbility"
-          ],
-          "when": "inuse"
-        }
-      },
-      {
-        "name": "ohos.permission.WRITE_AUDIO",
-        "reason": "$string:perm_audio",
-        "usedScene": {
-          "abilities": [
-            "EntryAbility"
-          ],
-          "when": "inuse"
-        }
-      },
-      {
-        "name": "ohos.permission.READ_IMAGEVIDEO",
-        "reason": "$string:perm_media",
-        "usedScene": {
-          "abilities": [
-            "EntryAbility"
-          ],
-          "when": "inuse"
-        }
-      },
+      // 注意：不要声明 READ_AUDIO / WRITE_AUDIO / READ_IMAGEVIDEO。它们是受限权限（需审核），
+      // 而本工程并不需要：本地音乐通过系统文件选择器（DocumentViewPicker）由用户选中文件，
+      // 访问权由系统按文件授权，无需申请整个媒体库的读取权限。
       // 注意：不要声明 ohos.permission.FILE_ACCESS_MANAGER。它是系统级（system_basic）权限，普通三方应用
       // 申请它会导致安装直接失败（错误码 9568289 "grant request permissions failed"）。鸿蒙应用访问文件
       // 应通过用户授权（FilePicker / DocumentViewPicker）进行，本工程的代码也不使用该权限。
