@@ -29,7 +29,7 @@ import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { wantAgent } from '@kit.AbilityKit';
 import { avSession } from '@kit.AVSessionKit';
 import { audio } from '@kit.AudioKit';
-import { deviceInfo } from '@kit.BasicServicesKit';
+import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 
 type Spec = NativeAudioEngine.Spec;
 type AudioItem = NativeAudioEngine.AudioItem;
@@ -225,6 +225,8 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
   private pendingMetadata: avSession.AVMetadata | null = null;
   /** 是否有一次元数据写入正在进行，用于把写入串行化 */
   private metadataWriting = false;
+  /** 最近一次成功写进会话的整首歌词；与当前值相同时换句不再重发（见 syncSessionMetadata） */
+  private lyricWritten = '';
   /**
    * 鸿蒙系统桌面歌词：最近一次成功应用到会话的（启用, 可见, 锁定）。
    * 用于去重，避免每次歌词变化都重复调 enableDesktopLyric 等接口；null 表示尚未应用过
@@ -707,8 +709,13 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
       duration: item.duration !== undefined && item.duration > 0 ? Math.round(item.duration * 1000) : 0,
       // 副标题与华为音乐一致：歌手 - 歌名，系统卡片用它作第二行
       subtitle: [artist, title].filter(part => part !== '').join(' - '),
-      lyric: wholeLyric,
     };
+    // 整首歌词只在换歌或歌词内容变化时下发。换句是高频事件（一首歌几十到上百次），
+    // 而 setAVMetadata 是跨进程调用，每次都带上几百到上千字符的 LRC 纯属浪费。
+    // 系统在 assetId 不变时保留未设置字段的旧值，所以换句时不传 lyric，桌面歌词依然可用
+    if (wholeLyric !== this.lyricWritten) {
+      metadata.lyric = wholeLyric;
+    }
     if (singleLyricTextSupported) {
       metadata.singleLyricText = lineText;
     }
@@ -733,6 +740,9 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
         const showLineInTitle = metadata.singleLyricText !== undefined && metadata.singleLyricText !== '';
         try {
           await session.setAVMetadata(metadata);
+          if (metadata.lyric !== undefined) {
+            this.lyricWritten = metadata.lyric;
+          }
           this.trace(`session metadata updated, lyricInTitle=${showLineInTitle}`);
         } catch (e) {
           this.trace(`session metadata failed: ${(e as Error).message ?? String(e)}`);
@@ -867,7 +877,8 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
           await session.setAVPlaybackState(state);
           this.lastPositionSyncAt = Date.now();
         } catch (e) {
-          this.trace(`playback state failed: ${(e as Error).message ?? String(e)}`);
+          const err = e as Error;
+          this.trace(`playback state failed: ${err.message ?? String(e)} code=${(err as BusinessError).code}`);
         }
       }
     } finally {
