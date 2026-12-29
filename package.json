@@ -11,6 +11,8 @@
     "harmony:codegen": "react-native codegen-harmony --project-root-path . --cpp-output-path harmony/entry/src/main/cpp/generated --ets-output-path harmony/entry/src/main/ets/codegen",
     "harmony:apply-compat": "bash scripts/apply-compat.sh",
     "harmony:restore-screens-glue": "bash scripts/restore-screens-glue.sh",
+    "harmony:build": "bash scripts/build-harmony.sh",
+    "harmony:perf": "bash scripts/perf-measure.sh",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "jest"
