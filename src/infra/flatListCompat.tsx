@@ -8,7 +8,8 @@
  * 业务代码只需把导入来源从 '@shopify/flash-list' 换成这里，调用方式不变。
  *
  * 与 FlashList 的行为差异：
- * - FlatList 不做回收复用，长列表的内存占用和滚动流畅度可能不如 FlashList；
+ * - FlatList 不做回收复用；作为替代，这里给 FlatList 收紧了渲染窗口（见下方 windowSize 等默认值），
+ *   以减少长列表挂载的行数与内存占用
  * - FlashList 专有的属性（estimatedItemSize、getItemType、overrideItemLayout、drawDistance 等）
  *   被接受但不起作用；
  * - onLoad 在列表首次布局后触发一次，elapsedTimeInMs 为自挂载起的时长。
@@ -114,8 +115,16 @@ function FlashListComponent<TItem>(
         };
     }, []);
 
+    // FlatList 的调优参数。FlashList 靠回收复用解决这些问题，FlatList 只能靠收紧渲染窗口：
+    // - windowSize 默认 21（视口高度的 21 倍），一首 60 行的歌单会把视口外十几屏的行全部挂载，
+    //   既占内存又拖慢首帧；收到 7 仍保留足够的预渲染余量，快速滑动不会露出空白
+    // - removeClippedSubviews：把滚出屏幕的行从原生视图树里摘掉，长列表的内存明显下降
+    // 业务页面显式传入的值优先（...rest 排在后面）
     return (
         <FlatList<TItem>
+            windowSize={7}
+            maxToRenderPerBatch={8}
+            removeClippedSubviews
             {...rest}
             ref={listRef}
             renderItem={renderItem}
