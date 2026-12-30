@@ -112,10 +112,24 @@ jobs:
       - name: 自动链接三方库并生成胶水代码
         # 在本作业内直接生成，使产物位于原生工程期望的位置（不依赖跨作业传递文件）。
         # 参数与 bundle 作业保持一致。
+        #
+        # 胶水代码分两处，缺一不可：
+        #   1. harmony:codegen        → entry/src/main/ets/codegen（本应用的 TurboModule 声明）
+        #   2. 写入 RNOH 运行时包的胶水 → oh_modules/@rnoh/react-native-openharmony/generated
+        # 第 2 处是第三方库（react-native-fs、device-info 等）import 的目标。它由 RNOH 的 hvigor 插件
+        # 在构建时生成；hvigorfile.ts 已改为默认不运行插件 codegen（避免覆盖 screens 胶水），
+        # 所以这里按插件相同的参数显式生成一次，否则 ArkTS 编译报
+        # “Cannot find module '@rnoh/react-native-openharmony/generated/ts'”。
+        # 随后补回 react-native-screens 的组件胶水（codegen 会把它覆盖掉）。
         run: |
           set -euo pipefail
           npm run harmony:link
           npm run harmony:codegen
+          npx react-native codegen-harmony \
+            --project-root-path . \
+            --cpp-output-path harmony/entry/src/main/cpp/generated \
+            --ets-output-path harmony/oh_modules/@rnoh/react-native-openharmony
+          npm run harmony:restore-screens-glue
 
       - name: 生成 JS 包
         # HAP 内需要包含应用的 JS 字节码包（hermes_bundle.hbc）与资源
