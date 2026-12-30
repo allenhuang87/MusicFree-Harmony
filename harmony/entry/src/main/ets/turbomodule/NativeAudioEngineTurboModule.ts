@@ -30,6 +30,8 @@ import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { wantAgent } from '@kit.AbilityKit';
 import { avSession } from '@kit.AVSessionKit';
 import { audio } from '@kit.AudioKit';
+import { http } from '@kit.NetworkKit';
+import { image } from '@kit.ImageKit';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 
 type Spec = NativeAudioEngine.Spec;
@@ -234,6 +236,17 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
   /** 最近一次成功写进会话的整首歌词；与当前值相同时换句不再重发（见 syncSessionMetadata） */
   private lyricWritten = '';
   /**
+   * 当前曲封面的像素图，用于媒体中心 / 锁屏卡片上显示封面；尚未取得或加载失败时为 null。
+   * 封面与歌词不同：歌词每句都变，封面整首不变，所以按曲目加载一次后复用，换歌时释放
+   */
+  private artworkPixelMap: image.PixelMap | null = null;
+  /** 当前缓存的封面属于哪个 assetId；换歌时据此释放旧封面 */
+  private artworkAssetId: string | null = null;
+  /** 正在为哪个 assetId 加载封面，避免同一首曲子重复下载 */
+  private artworkLoadingFor: string | null = null;
+  /** 已经尝试过加载封面的 assetId；失败的不再重试，直到换歌 */
+  private artworkFailedFor: string | null = null;
+  /**
    * 鸿蒙系统桌面歌词：最近一次成功应用到会话的（启用, 可见, 锁定）。
    * 用于去重，避免每次歌词变化都重复调 enableDesktopLyric 等接口；null 表示尚未应用过
    */
@@ -347,7 +360,7 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
 
   setAudio(item: AudioItem, autoPlay: boolean, next: AudioItem | null, keepIntent: boolean): Promise<void> {
     return this.enqueue(async () => {
-      this.trace(`setAudio platform=${item.platform} id=${item.id} autoPlay=${autoPlay} keepIntent=${keepIntent} state=${this.state}`);
+      this.trace(`setAudio platform=${item.platform} id=${item.id} autoPlay=${autoPlay} keepIntent=${keepIntent} state=${this.state} artwork=${item.artwork === undefined ? '(none)' : item.artwork.slice(0, 60)}`);
       if (this.state === 'stopped') {
         // 停止态由 JS 先恢复（resume 会重新 setAudio）；keepIntent 的重建在此不生效
         throw new EngineError('E_STOPPED', '引擎处于停止状态');
@@ -570,6 +583,7 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
     __onDestroy__() {
       super.__onDestroy__();
       this.unbindSessionControls();
+      this.releaseArtwork();
       this.unsubscribeLyric?.();
       this.unsubscribeLyric = null;
       this.stopBluetoothDisconnectWatch();
@@ -875,8 +889,14 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
     const playing = this.state === 'playing';
     const lineText = playing ? SessionLyricState.lineFor(item.platform, item.id) : '';
     const showLineInTitle = lineText !== '';
+    const assetId = `${item.platform}:${item.id}`;
+    // 换歌：释放上一首的封面像素图，并清掉加载状态，让新歌的封面重新加载
+    if (this.artworkAssetId !== assetId) {
+      this.artworkAssetId = assetId;
+      this.releaseArtwork();
+    }
     const metadata: avSession.AVMetadata = {
-      assetId: `${item.platform}:${item.id}`,
+      assetId,
       title: showLineInTitle ? lineText : title,
       // 标题被歌词占用时，把歌名与歌手一起放进 artist，避免原曲信息从控制中心消失
       artist: showLineInTitle ? [title, artist].filter(part => part !== '').join(' - ') : artist,
@@ -895,8 +915,101 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
     if (singleLyricTextSupported) {
       metadata.singleLyricText = lineText;
     }
+    // 封面：媒体中心 / 锁屏卡片从 mediaImage 读取。系统在 assetId 不变时保留未设置字段的旧值，
+    // 所以没有可用封面时要显式写空串把上一首的封面清掉，不能靠「不设置」
+    if (this.artworkPixelMap !== null) {
+      metadata.mediaImage = this.artworkPixelMap;
+    } else {
+      // 封面尚未就位（还没加载、正在加载或加载失败）：先清空，避免显示成上一首的封面
+      metadata.mediaImage = '';
+      if (this.artworkLoadingFor !== assetId && this.artworkFailedFor !== assetId) {
+        this.loadArtwork(item, assetId);
+      }
+    }
     this.pendingMetadata = metadata;
     void this.writeSessionMetadata();
+  }
+
+  /**
+   * 加载当前曲的封面并写进媒体会话。
+   *
+   * 封面地址有两种：本地文件（file://，本地歌曲的内嵌封面）与网络地址（在线歌曲）。
+   * 不把地址直接交给系统去加载，而是自己取回、解码成 PixelMap 再交过去：
+   * 在线封面多来自插件各自的图床，常需要特定的请求头，系统直接拉取容易失败；
+   * 解码后的像素图由系统直接使用，不依赖网络，锁屏时也能立刻显示
+   *
+   * 加载是异步的，完成后再同步一次元数据把封面补上。失败只记日志，不影响播放与其他字段
+   */
+  private loadArtwork(item: AudioItem, assetId: string): void {
+    const artwork = item.artwork;
+    if (artwork === undefined || artwork === '') {
+      // 封面地址常常晚于 setAudio 到达（歌曲详情是之后才加载的，经 updateMeta 补来）。
+      // 这里不算失败、也不记任何标记，否则之后地址到了也不会再加载
+      this.trace('artwork skipped: no artwork on item yet');
+      return;
+    }
+    this.artworkLoadingFor = assetId;
+    this.trace(`artwork load start: ${artwork.slice(0, 80)}`);
+    this.fetchArtwork(artwork)
+      .then((pixelMap: image.PixelMap): void => {
+        // 加载期间可能已经换歌：丢弃过期结果，避免把上一首的封面写到当前曲上
+        if (this.current.item === null || `${this.current.item.platform}:${this.current.item.id}` !== assetId) {
+          pixelMap.release();
+          return;
+        }
+        this.releaseArtwork();
+        this.artworkPixelMap = pixelMap;
+        this.artworkLoadingFor = null;
+        this.trace('artwork loaded');
+        this.syncSessionMetadata();
+      })
+      .catch((e: Error): void => {
+        this.artworkLoadingFor = null;
+        this.artworkFailedFor = assetId;
+        this.trace(`artwork load failed: ${e.message ?? String(e)}`);
+        this.syncSessionMetadata();
+      });
+  }
+
+  /** 取回封面图片并解码。本地路径直接解码，网络地址先下载再解码 */
+  private async fetchArtwork(artwork: string): Promise<image.PixelMap> {
+    let source: image.ImageSource;
+    if (artwork.startsWith('http://') || artwork.startsWith('https://')) {
+      const request = http.createHttp();
+      let buffer: ArrayBuffer;
+      const options: http.HttpRequestOptions = {
+        method: http.RequestMethod.GET,
+        expectDataType: http.HttpDataType.ARRAY_BUFFER,
+        connectTimeout: 8000,
+        readTimeout: 8000,
+      };
+      try {
+        const response = await request.request(artwork, options);
+        const result: object = response.result as object;
+        if (response.responseCode !== 200 || result === null || result === undefined) {
+          throw new Error(`http ${response.responseCode}`);
+        }
+        buffer = result as ArrayBuffer;
+      } finally {
+        request.destroy();
+      }
+      source = image.createImageSource(buffer);
+    } else {
+      source = image.createImageSource(artwork);
+    }
+    const pixelMap = await source.createPixelMap();
+    await source.release();
+    return pixelMap;
+  }
+
+  /** 释放缓存的封面像素图 */
+  private releaseArtwork(): void {
+    if (this.artworkPixelMap !== null) {
+      this.artworkPixelMap.release().catch(() => undefined);
+      this.artworkPixelMap = null;
+    }
+    this.artworkLoadingFor = null;
+    this.artworkFailedFor = null;
   }
 
   /** 把最新的一条元数据写入会话；同一时刻只允许一次写入在进行 */
