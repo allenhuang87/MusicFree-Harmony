@@ -33,7 +33,9 @@ export type RemoteCommand =
     | 'stop'
     | 'play'
     | 'pause'
-    | 'duck';
+    | 'duck'
+    /** 鸿蒙：用户在系统桌面歌词窗口上点了关闭；JS 需把「桌面歌词」设置项同步关掉 */
+    | 'desktopLyricClosed';
 
 /** 槽的瘦身份 + 展示信息；完整 musicItem 留在 JS，不跨桥。 */
 export interface AudioItem {

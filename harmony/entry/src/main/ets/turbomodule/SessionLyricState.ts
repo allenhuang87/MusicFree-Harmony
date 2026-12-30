@@ -38,6 +38,20 @@ export class SessionLyricState {
   private static whole: WholeLyric | null = null;
   private static listeners: Set<() => void> = new Set();
 
+  /**
+   * 系统侧关闭了桌面歌词（用户点了歌词窗口上的关闭按钮）。
+   * 由引擎在收到系统的可见性变化通知（visible=false）时调用：先把原生侧的开关置为关，保持与系统一致，
+   * 再由引擎发事件通知 JS 把设置项同步关掉
+   */
+  static closeDesktopLyricFromSystem(): void {
+    if (!SessionLyricState.desktopEnabled) {
+      return;
+    }
+    SessionLyricState.desktopEnabled = false;
+    SessionLyricState.clearIfUnused();
+    SessionLyricState.notify();
+  }
+
   /** 车载开关：关掉时清空已有内容，引擎随后会把会话元数据还原成不带歌词的样子 */
   static setEnabled(enabled: boolean): void {
     if (SessionLyricState.enabled === enabled) {

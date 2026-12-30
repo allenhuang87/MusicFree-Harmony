@@ -9,6 +9,11 @@ jest.mock('@/native/sessionLyric', () => ({
         setWholeLyric: jest.fn(),
     },
 }));
+// 本文件固定为 android，不会订阅桌面歌词事件；mock 只为避免加载真实原生模块
+jest.mock('@/native/audioEngine', () => ({
+    RemoteCommand: { DesktopLyricClosed: 'desktopLyricClosed' },
+    audioEngine: { onRemote: () => () => undefined },
+}));
 
 import { sessionLyric as nativeSessionLyric } from '@/native/sessionLyric';
 

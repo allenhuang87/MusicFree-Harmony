@@ -229,6 +229,8 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
    * 每个会话对象只注册一次；会话在本引擎生命周期内复用，不重复创建
    */
   private avSessionControlsBound = false;
+  /** 是否已在会话上注册桌面歌词窗口的可见性回调 */
+  private desktopLyricWatchBound = false;
   /** 最新一条待写入会话的元数据；会话尚未就绪时先留在这里，会话激活后补写 */
   private pendingMetadata: avSession.AVMetadata | null = null;
   /** 是否有一次元数据写入正在进行，用于把写入串行化 */
@@ -623,6 +625,17 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
     } catch (e) {
       this.trace(`avsession controls bind failed: ${(e as Error).message ?? String(e)}`);
     }
+    // 桌面歌词窗口的可见性回调单独注册：与播放控制分开，任一失败都不影响另一个
+    if (desktopLyricSupported) {
+      try {
+        session.onDesktopLyricVisibilityChanged(this.onDesktopLyricVisibilityChanged);
+        this.desktopLyricWatchBound = true;
+        this.trace('desktop lyric visibility watch bound');
+      } catch (e) {
+        const err = e as BusinessError;
+        this.trace(`desktop lyric visibility watch bind failed: ${err.message ?? String(e)} code=${err.code}`);
+      }
+    }
   }
 
   /** 注销媒体会话的控制回调；未注册时不做任何事 */
@@ -641,7 +654,36 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
       this.trace(`avsession controls unbind failed: ${(e as Error).message ?? String(e)}`);
     }
     this.avSessionControlsBound = false;
+    if (this.desktopLyricWatchBound) {
+      try {
+        session.offDesktopLyricVisibilityChanged(this.onDesktopLyricVisibilityChanged);
+      } catch (e) {
+        this.trace(`desktop lyric visibility watch unbind failed: ${(e as Error).message ?? String(e)}`);
+      }
+      this.desktopLyricWatchBound = false;
+    }
   }
+
+  /**
+   * 系统桌面歌词窗口的可见性变化。
+   *
+   * 用户可以在系统歌词窗口上直接点关闭，这是系统界面的操作，不经过应用。窗口关闭时系统发来
+   * visible=false，这里把原生侧的开关置为关，并通知 JS 把设置项同步关掉——否则设置里仍显示「开」，
+   * 与实际状态对不上。随后 JS 改动配置会再推一次 setDesktopLyric(false)，与当前状态一致，不会重复生效。
+   *
+   * 只处理「关闭」：显示（true）是应用自己调 setDesktopLyricVisible 的结果，不必回流到 JS
+   */
+  private onDesktopLyricVisibilityChanged = (visible: boolean): void => {
+    this.trace(`desktop lyric visibility changed: visible=${visible}`);
+    if (visible) {
+      return;
+    }
+    if (!SessionLyricState.isDesktopLyricEnabled()) {
+      return;
+    }
+    SessionLyricState.closeDesktopLyricFromSystem();
+    this.ctx.rnInstance.emitDeviceEvent('remote', { command: 'desktopLyricClosed', payload: {} });
+  };
 
   /** 以下回调写成箭头函数字段，保证注册与注销用的是同一个函数引用 */
   private onSessionPlay = (): void => {

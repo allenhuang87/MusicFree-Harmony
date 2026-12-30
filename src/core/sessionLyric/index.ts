@@ -4,6 +4,7 @@
  * 只按变化推送：同一首歌的同一句、同一份整首歌词不重发；切歌后旧内容作废，等新歌的内容到来
  */
 import { os } from '@/infra/device';
+import { audioEngine, RemoteCommand } from '@/native/audioEngine';
 import { sessionLyric as nativeSessionLyric } from '@/native/sessionLyric';
 import { isSameMediaRef } from '@/utils/media';
 
@@ -101,6 +102,16 @@ export class SessionLyric implements ISessionLyric {
                     this.#config.subscribe(DESKTOP_LYRIC_KEYS, () =>
                         this.#guard(() => this.#syncDesktopLyric()),
                     ),
+                );
+                // 用户可能在系统桌面歌词窗口上直接点关闭，这是系统界面的操作，不经过应用。
+                // 原生收到系统的可见性变化通知（窗口关闭）后发来这个事件，这里把设置项同步关掉，
+                // 设置页的开关随之关闭
+                this.#unsubs.push(
+                    audioEngine.onRemote(action => {
+                        if (action.command === RemoteCommand.DesktopLyricClosed) {
+                            this.#guard(() => this.#config.set('floatingLyric.enabled', false));
+                        }
+                    }),
                 );
             }
             // 歌词模块先于本模块订阅当前歌，切歌时它已同步清掉旧内容，这里不会把上一首的句子贴到新歌上

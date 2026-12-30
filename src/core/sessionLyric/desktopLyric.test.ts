@@ -11,6 +11,17 @@ jest.mock('@/native/sessionLyric', () => ({
         setDesktopLyric: jest.fn(),
     },
 }));
+/** 原生在应用回到前台、确认系统歌词窗口已关闭后发 remote 事件；这里只关心能否订阅到它 */
+const mockRemoteCallbacks: Array<(action: { command: string }) => void> = [];
+jest.mock('@/native/audioEngine', () => ({
+    RemoteCommand: { DesktopLyricClosed: 'desktopLyricClosed' },
+    audioEngine: {
+        onRemote: (cb: (action: { command: string }) => void) => {
+            mockRemoteCallbacks.push(cb);
+            return () => undefined;
+        },
+    },
+}));
 
 import { sessionLyric as nativeSessionLyric } from '@/native/sessionLyric';
 
@@ -46,6 +57,11 @@ function makeHarness(init: { car?: boolean; desktop?: boolean; locked?: boolean 
             keys.forEach(key => cbs.set(key, cb));
             return () => undefined;
         },
+        /** 与真实实现一致：写入后触发该配置项的订阅回调 */
+        set: jest.fn((key: string, value: unknown) => {
+            values[key] = value;
+            cbs.get(key)?.();
+        }),
     };
     const player = {
         subscribeCurrentMusic: (cb: (item: MusicItem | null) => void) => {
@@ -79,6 +95,9 @@ function makeHarness(init: { car?: boolean; desktop?: boolean; locked?: boolean 
             values[key] = value;
             cbs.get(key)?.();
         },
+        getConfigValue(key: string) {
+            return values[key];
+        },
         pushLrc(next: string | null) {
             lrcCb?.(next);
         },
@@ -93,6 +112,7 @@ function makeHarness(init: { car?: boolean; desktop?: boolean; locked?: boolean 
 
 beforeEach(() => {
     jest.clearAllMocks();
+    mockRemoteCallbacks.length = 0;
 });
 
 describe('SessionLyric 鸿蒙桌面歌词', () => {
@@ -162,5 +182,24 @@ describe('SessionLyric 鸿蒙桌面歌词', () => {
         h.pushLrc('[00:09.00]偏移校正后的词');
         expect(native.setWholeLyric).toHaveBeenCalledTimes(1);
         expect(native.setWholeLyric).toHaveBeenCalledWith('demo', '1', '[00:09.00]偏移校正后的词');
+    });
+
+    it('用户在系统歌词窗口上点关闭：原生通知到达后把设置关掉，并把「关」推给原生', () => {
+        const h = makeHarness({ desktop: true });
+        h.instance.setup();
+        native.setDesktopLyric.mockClear();
+        expect(mockRemoteCallbacks).toHaveLength(1);
+        mockRemoteCallbacks[0]?.({ command: 'desktopLyricClosed' });
+        expect(h.getConfigValue('floatingLyric.enabled')).toBe(false);
+        expect(native.setDesktopLyric).toHaveBeenLastCalledWith(false, false);
+    });
+
+    it('其他 remote 指令不改动桌面歌词设置', () => {
+        const h = makeHarness({ desktop: true });
+        h.instance.setup();
+        native.setDesktopLyric.mockClear();
+        mockRemoteCallbacks[0]?.({ command: 'play' });
+        expect(h.getConfigValue('floatingLyric.enabled')).toBe(true);
+        expect(native.setDesktopLyric).not.toHaveBeenCalled();
     });
 });

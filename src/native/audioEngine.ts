@@ -117,6 +117,11 @@ export enum RemoteCommand {
     Pause = 'pause',
     /** 短暂避让：其他 app 抢占焦点时降低音量 */
     Duck = 'duck',
+    /**
+     * 鸿蒙：用户在系统桌面歌词窗口上点了关闭（原生在应用回到前台、向系统查询确认后发出）。
+     * JS 需把「桌面歌词」设置项同步关掉；这不是播放指令，由 core/sessionLyric 处理
+     */
+    DesktopLyricClosed = 'desktopLyricClosed',
 }
 
 /** 通知栏自定义按钮标识（spec 里是裸 string） */
