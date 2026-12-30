@@ -95,7 +95,9 @@ if [ "$AFTER" -le "$BEFORE" ]; then
   exit 1
 fi
 echo "    产物：$HAP（$(awk -v b="$(stat -c%s "$HAP")" 'BEGIN{printf "%.1f", b/1048576}') MB）"
-rm -f "$BUILD_LOG"
+# 构建日志保留到下次构建时覆盖，不在这里删除：
+# 某些环境（如由 AI 助手代为执行时）对文件删除有数量限制，删除动作本身会失败并中断后续的安装步骤
+echo "    日志：$BUILD_LOG"
 
 # ---------- 3. 安装 ----------
 if [ "$DO_INSTALL" = "1" ]; then
