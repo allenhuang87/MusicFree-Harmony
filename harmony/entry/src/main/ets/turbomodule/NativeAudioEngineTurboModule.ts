@@ -222,6 +222,11 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
   private avSession: avSession.AVSession | null = null;
   /** 媒体会话的创建 / 激活 / 停用是否正在进行，避免状态快速切换时重复发起 */
   private avSessionBusy = false;
+  /**
+   * 是否已在媒体会话上注册控制回调（播放 / 暂停 / 上下曲 / 拖动进度）。
+   * 每个会话对象只注册一次；会话在本引擎生命周期内复用，不重复创建
+   */
+  private avSessionControlsBound = false;
   /** 最新一条待写入会话的元数据；会话尚未就绪时先留在这里，会话激活后补写 */
   private pendingMetadata: avSession.AVMetadata | null = null;
   /** 是否有一次元数据写入正在进行，用于把写入串行化 */
@@ -564,6 +569,7 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
 
     __onDestroy__() {
       super.__onDestroy__();
+      this.unbindSessionControls();
       this.unsubscribeLyric?.();
       this.unsubscribeLyric = null;
       this.stopBluetoothDisconnectWatch();
@@ -571,6 +577,97 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
       this.stopProgressLoop();
     this.current.player.release().catch(() => undefined);
     this.next.player.release().catch(() => undefined);
+  }
+
+  // ———————————————————————— 媒体会话控制回调 ————————————————————————
+
+  /**
+   * 响应锁屏 / 控制中心 / 耳机线控上的播放控制。
+   *
+   * 媒体会话只上报状态时，系统不知道应用能响应哪些指令：按 SDK 的说明，注册了某个指令的回调
+   * 即表示支持该指令，媒体中心据此决定显示哪些按钮。此前没有注册任何回调，卡片上的按钮点了没有反应。
+   *
+   * 指令分两类处理：
+   * - 播放 / 暂停 / 拖动进度：引擎自己就能完成，直接执行，再经 remote 事件让 JS 同步播放意图
+   *  （与音频焦点被打断、蓝牙断开自动暂停走同一条通道，JS 侧无需区分来源）
+   * - 上一首 / 下一首：音源由 JS 解析，原生切不了歌，只发 remote 事件交给 JS 处理
+   *
+   * 注册失败只记日志，不影响播放；未注册的指令系统不会显示对应按钮
+   */
+  private bindSessionControls(session: avSession.AVSession): void {
+    if (this.avSessionControlsBound) {
+      return;
+    }
+    try {
+      session.on('play', this.onSessionPlay);
+      session.on('pause', this.onSessionPause);
+      session.on('playNext', this.onSessionPlayNext);
+      session.on('playPrevious', this.onSessionPlayPrevious);
+      session.on('seek', this.onSessionSeek);
+      this.avSessionControlsBound = true;
+      this.trace('avsession controls bound');
+    } catch (e) {
+      this.trace(`avsession controls bind failed: ${(e as Error).message ?? String(e)}`);
+    }
+  }
+
+  /** 注销媒体会话的控制回调；未注册时不做任何事 */
+  private unbindSessionControls(): void {
+    const session = this.avSession;
+    if (!this.avSessionControlsBound || session === null) {
+      return;
+    }
+    try {
+      session.off('play', this.onSessionPlay);
+      session.off('pause', this.onSessionPause);
+      session.off('playNext', this.onSessionPlayNext);
+      session.off('playPrevious', this.onSessionPlayPrevious);
+      session.off('seek', this.onSessionSeek);
+    } catch (e) {
+      this.trace(`avsession controls unbind failed: ${(e as Error).message ?? String(e)}`);
+    }
+    this.avSessionControlsBound = false;
+  }
+
+  /** 以下回调写成箭头函数字段，保证注册与注销用的是同一个函数引用 */
+  private onSessionPlay = (): void => {
+    this.trace(`avsession command: play (state=${this.state})`);
+    void this.play().catch((e: Error): void => {
+      this.trace(`avsession play failed: ${e.message ?? String(e)}`);
+    });
+    this.emitRemote('play');
+  };
+
+  private onSessionPause = (): void => {
+    this.trace(`avsession command: pause (state=${this.state})`);
+    void this.pause().catch((e: Error): void => {
+      this.trace(`avsession pause failed: ${e.message ?? String(e)}`);
+    });
+    this.emitRemote('pause');
+  };
+
+  private onSessionPlayNext = (): void => {
+    this.trace('avsession command: playNext');
+    this.emitRemote('next');
+  };
+
+  private onSessionPlayPrevious = (): void => {
+    this.trace('avsession command: playPrevious');
+    this.emitRemote('prev');
+  };
+
+  /** 系统给的 time 是毫秒；引擎的 seekTo 以秒为单位 */
+  private onSessionSeek = (time: number): void => {
+    const seconds = Math.max(0, time) / 1000;
+    this.trace(`avsession command: seek ${time}ms`);
+    void this.seekTo(seconds).catch((e: Error): void => {
+      this.trace(`avsession seek failed: ${e.message ?? String(e)}`);
+    });
+  };
+
+  /** 把系统的控制指令转发给 JS。播放 / 暂停带 permanent: false，与暂时性打断的写法一致 */
+  private emitRemote(command: 'play' | 'pause' | 'next' | 'prev'): void {
+    this.ctx.rnInstance.emitDeviceEvent('remote', { command, payload: { permanent: false } });
   }
 
   // ———————————————————————— 蓝牙断开自动暂停 ————————————————————————
@@ -739,7 +836,14 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
     const isTransient = this.state === 'loading' || this.state === 'buffering';
     if (shouldHold) {
       void this.acquireBackgroundTask();
-    } else if (!isTransient) {
+    } else if (isTransient) {
+      // 切歌等过渡状态：保持现状
+    } else if (this.state === 'paused') {
+      // 暂停：会话保持激活（用户还能从锁屏 / 控制中心继续播放），但不持有后台保活。
+      // 会话若尚未创建（例如应用一启动就处于暂停态），这里顺带创建，让卡片能显示出来
+      void this.ensureAvSessionActive();
+      void this.releaseBackgroundTask();
+    } else {
       void this.releaseBackgroundTask();
     }
   }
@@ -899,7 +1003,9 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
     const positionMs = Math.max(0, player.currentMs);
     const state: avSession.AVPlaybackState = {
       state: this.toAvPlaybackState(),
-      speed: this.state === 'playing' ? this.rate : 0,
+      // speed 始终写当前倍速，不因暂停而写 0：系统会以「参数无效」(401) 拒绝 speed 为 0 的写入，
+      // 暂停状态于是传不到控制中心，卡片上的按钮停在「暂停」图标。暂停与否由 state 字段表达
+      speed: this.rate,
       duration: durationMs > 0 ? durationMs : -1,
       position: {
         elapsedTime: positionMs,
@@ -950,7 +1056,8 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
           this.lastPositionSyncAt = Date.now();
         } catch (e) {
           const err = e as Error;
-          this.trace(`playback state failed: ${err.message ?? String(e)} code=${(err as BusinessError).code}`);
+          this.trace(`playback state failed: ${err.message ?? String(e)} code=${(err as BusinessError).code} ` +
+            `state=${state.state} speed=${state.speed} duration=${state.duration} pos=${state.position?.elapsedTime}`);
         }
       }
     } finally {
@@ -976,6 +1083,7 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
       await session.activate();
       this.avSession = session;
       this.trace('avsession activated');
+      this.bindSessionControls(session);
       // 会话是异步创建的：当前曲与歌词可能早已就位，这里补写一次
       this.syncSessionMetadata();
       this.syncPlaybackState();
@@ -1041,7 +1149,12 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
     try {
       await backgroundTaskManager.stopBackgroundRunning(this.ctx.uiAbilityContext);
       this.trace('background task released');
-      await this.deactivateAvSession();
+      // 只有彻底停止才停用会话。暂停时必须保持激活：会话一停用，随后写入的「已暂停」状态会失败，
+      // 控制中心 / 锁屏卡片上的按钮就停在旧的「正在播放」样子——再点一下反而变成继续播放。
+      // 暂停状态不需要后台保活，所以长时任务照常释放，只保留会话本身
+      if (this.state === 'stopped' || this.state === 'idle') {
+        await this.deactivateAvSession();
+      }
     } catch (e) {
       this.trace(`background task release failed: ${(e as Error).message ?? String(e)}`);
     }
