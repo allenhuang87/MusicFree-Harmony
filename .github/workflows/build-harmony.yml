@@ -129,7 +129,8 @@ jobs:
             --project-root-path . \
             --cpp-output-path harmony/entry/src/main/cpp/generated \
             --ets-output-path harmony/oh_modules/@rnoh/react-native-openharmony
-          npm run harmony:restore-screens-glue
+          # react-native-screens 的组件胶水在此之后由「补回 screens 组件胶水」一步恢复：
+          # 那一步要读取 screens 包里的生成目录，须等原生依赖安装完成
 
       - name: 生成 JS 包
         # HAP 内需要包含应用的 JS 字节码包（hermes_bundle.hbc）与资源
@@ -227,6 +228,13 @@ jobs:
         # 修正副本复制覆盖到 oh_modules 中的对应位置；目标文件不存在时会直接报错（防止库升级后修正静默失效）。
         # 本地编译时也须执行同一脚本（见 README「编译」一节）。
         run: npm run harmony:apply-compat
+
+      - name: 补回 screens 组件胶水
+        # 上面生成 RNOH 胶水时，codegen 会把 react-native-screens 的组件胶水从汇总文件里去掉
+        # （screens 的移植版没有 codegen 配置，见 scripts/restore-screens-glue.sh）。
+        # 这里从 screens 包自带的生成目录补回。必须在「安装原生依赖」之后执行，
+        # 否则读取不到那个目录。
+        run: npm run harmony:restore-screens-glue
 
       - name: 编译 HAP
         working-directory: harmony
