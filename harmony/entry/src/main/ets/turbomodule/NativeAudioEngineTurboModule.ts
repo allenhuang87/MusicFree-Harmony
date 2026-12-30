@@ -869,11 +869,12 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
    * 歌词可能先于会话到达，所以先把最新内容存进 pendingMetadata，会话就绪后补写。
    *
    * 歌词部分的规则与 Android 版一致：
-   * - 只有引擎实际处于播放中、且歌词属于当前曲时，才把当前句写进标题，同时写入 singleLyricText；
-   *   暂停、停止、加载中一律还原为原来的歌名，避免暂停后标题停留在某一句上
+   * - 只有引擎实际处于播放中、且歌词属于当前曲时才写当前句（singleLyricText，以及卡片的副标题）；
+   *   暂停、停止、加载中一律还原，避免暂停后卡片停留在某一句上
    * - 整首歌词（行级 LRC）只要属于当前曲就写入 lyric，与播放状态无关
-   * - 车载歌词开关关闭时两个字段都不写，标题恢复为歌名
-   * 其中「当前句写进标题」供只读标题的车机使用，不依赖较新的系统版本。
+   * - 车载歌词开关关闭时都不写，卡片恢复为歌名与歌手
+   * - 锁屏 / 控制中心卡片显示 title 与 subtitle 两行：新系统上标题是歌名、副标题是当前句；
+   *   老系统的车机只读 title、不认识歌词字段，才把当前句写进标题（不依赖较新的系统版本）
    *
    * 失败只记录日志，不影响播放。串行执行：快速换句时保证后写的内容不会被先发的覆盖
    */
@@ -895,16 +896,20 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
       this.artworkAssetId = assetId;
       this.releaseArtwork();
     }
+    // 锁屏 / 控制中心卡片显示的是 title 与 subtitle 两行。有当前句时：标题保持歌名，
+    // 把歌词句放进副标题，两行各司其职；没有歌词时副标题显示歌手。
+    // 老系统的车机只读 title、不认识歌词字段，仍沿用「歌词写进标题」的旧做法（见下方）
+    const lyricInTitle = showLineInTitle && !singleLyricTextSupported;
     const metadata: avSession.AVMetadata = {
       assetId,
-      title: showLineInTitle ? lineText : title,
+      title: lyricInTitle ? lineText : title,
       // 标题被歌词占用时，把歌名与歌手一起放进 artist，避免原曲信息从控制中心消失
-      artist: showLineInTitle ? [title, artist].filter(part => part !== '').join(' - ') : artist,
+      artist: lyricInTitle ? [title, artist].filter(part => part !== '').join(' - ') : artist,
       album: item.album ?? '',
       // AudioItem.duration 是秒；AVMetadata.duration 的单位是毫秒（此前直接透传，系统侧显示的时长差 1000 倍）
       duration: item.duration !== undefined && item.duration > 0 ? Math.round(item.duration * 1000) : 0,
-      // 副标题与华为音乐一致：歌手 - 歌名，系统卡片用它作第二行
-      subtitle: [artist, title].filter(part => part !== '').join(' - '),
+      // 副标题即卡片的第二行：播放中显示当前歌词句；暂停、无歌词时显示歌手
+      subtitle: showLineInTitle && singleLyricTextSupported ? lineText : artist,
     };
     // 整首歌词只在换歌或歌词内容变化时下发。换句是高频事件（一首歌几十到上百次），
     // 而 setAVMetadata 是跨进程调用，每次都带上几百到上千字符的 LRC 纯属浪费。
@@ -1032,8 +1037,7 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
           if (metadata.lyric !== undefined) {
             this.lyricWritten = metadata.lyric;
           }
-          this.trace(`session metadata updated, lyricInTitle=${showLineInTitle}`);
-        } catch (e) {
+          this.trace(`session metadata updated, lyricInTitle=${showLineInTitle}`);        } catch (e) {
           this.trace(`session metadata failed: ${(e as Error).message ?? String(e)}`);
         }
       }
