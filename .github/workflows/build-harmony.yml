@@ -113,24 +113,14 @@ jobs:
         # 在本作业内直接生成，使产物位于原生工程期望的位置（不依赖跨作业传递文件）。
         # 参数与 bundle 作业保持一致。
         #
-        # 胶水代码分两处，缺一不可：
-        #   1. harmony:codegen        → entry/src/main/ets/codegen（本应用的 TurboModule 声明）
-        #   2. 写入 RNOH 运行时包的胶水 → oh_modules/@rnoh/react-native-openharmony/generated
-        # 第 2 处是第三方库（react-native-fs、device-info 等）import 的目标。它由 RNOH 的 hvigor 插件
-        # 在构建时生成；hvigorfile.ts 已改为默认不运行插件 codegen（避免覆盖 screens 胶水），
-        # 所以这里按插件相同的参数显式生成一次，否则 ArkTS 编译报
-        # “Cannot find module '@rnoh/react-native-openharmony/generated/ts'”。
-        # 随后补回 react-native-screens 的组件胶水（codegen 会把它覆盖掉）。
+        # 这里只生成本应用的 TurboModule 胶水（entry/src/main/ets/codegen）。
+        # 写入 RNOH 运行时包的另一处胶水（oh_modules/@rnoh/react-native-openharmony/generated）
+        # 不能在这里生成：ohpm install 首次安装时会从 .har 重新解压 RNOH 包，把生成的内容清掉。
+        # 它放在「安装原生依赖」之后的「生成运行时胶水并补回 screens 组件」一步。
         run: |
           set -euo pipefail
           npm run harmony:link
           npm run harmony:codegen
-          npx react-native codegen-harmony \
-            --project-root-path . \
-            --cpp-output-path harmony/entry/src/main/cpp/generated \
-            --ets-output-path harmony/oh_modules/@rnoh/react-native-openharmony
-          # react-native-screens 的组件胶水在此之后由「补回 screens 组件胶水」一步恢复：
-          # 那一步要读取 screens 包里的生成目录，须等原生依赖安装完成
 
       - name: 生成 JS 包
         # HAP 内需要包含应用的 JS 字节码包（hermes_bundle.hbc）与资源
@@ -229,12 +219,30 @@ jobs:
         # 本地编译时也须执行同一脚本（见 README「编译」一节）。
         run: npm run harmony:apply-compat
 
-      - name: 补回 screens 组件胶水
-        # 上面生成 RNOH 胶水时，codegen 会把 react-native-screens 的组件胶水从汇总文件里去掉
-        # （screens 的移植版没有 codegen 配置，见 scripts/restore-screens-glue.sh）。
-        # 这里从 screens 包自带的生成目录补回。必须在「安装原生依赖」之后执行，
-        # 否则读取不到那个目录。
-        run: npm run harmony:restore-screens-glue
+      - name: 生成运行时胶水并补回 screens 组件
+        # 胶水代码有两处，缺一不可。第二处必须在「安装原生依赖」之后生成：
+        #
+        # 1. entry/src/main/ets/codegen           → 上一步已由 harmony:codegen 生成
+        # 2. oh_modules/@rnoh/react-native-openharmony/generated
+        #     第三方库（react-native-fs、device-info 等）import 的是这一处。它原本由 RNOH 的 hvigor
+        #     插件在构建时生成；hvigorfile.ts 已改为默认不运行（避免覆盖 screens 胶水），所以这里按
+        #     插件相同的参数显式生成。缺少它时 ArkTS 编译报
+        #     “Cannot find module '@rnoh/react-native-openharmony/generated/ts'”。
+        #
+        # 为什么放在 ohpm install 之后：RNOH 包以 file: .har 形式声明，ohpm 首次安装时会把它解压到
+        # oh_modules/.ohpm/<哈希>/ 下，oh_modules/@rnoh/... 只是指向那里的符号链接。.har 内不含
+        # generated 目录，所以解压出来的包没有胶水；若在安装前生成，安装时会被整个替换掉而丢失。
+        # （本地通常不会遇到，因为 .ohpm 里已有解压好的目录，ohpm install 只是复用。）
+        #
+        # 生成后补回 react-native-screens 的组件胶水：codegen 会把它从汇总文件里去掉，
+        # 而 screens 的移植版没有 codegen 配置，无法自动生成（见 scripts/restore-screens-glue.sh）。
+        run: |
+          set -euo pipefail
+          npx react-native codegen-harmony \
+            --project-root-path . \
+            --cpp-output-path harmony/entry/src/main/cpp/generated \
+            --ets-output-path harmony/oh_modules/@rnoh/react-native-openharmony
+          npm run harmony:restore-screens-glue
 
       - name: 编译 HAP
         working-directory: harmony
