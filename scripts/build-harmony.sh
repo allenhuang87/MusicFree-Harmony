@@ -75,6 +75,25 @@ if [ ! -f "$GLUE_DIR/ts.ts" ]; then
   npm run harmony:restore-screens-glue --silent 2>&1 | grep -E '共处理|错误' | tail -1
 fi
 
+# ---------- 1.5 打包 JS ----------
+# hvigor 只编译原生代码，不会重新打包 JS。HAP 里的 JS 包（hermes_bundle.hbc）是 bundle:harmony 的产物，
+# 不先打包的话，JS 侧的改动不会进入 HAP，装到手机上的仍是旧的 JS
+echo "==> 打包 JS"
+BUNDLE="$ROOT/harmony/entry/src/main/resources/rawfile/hermes_bundle.hbc"
+BUNDLE_BEFORE="$(stat -c %Y "$BUNDLE" 2>/dev/null || echo 0)"
+npm run bundle:harmony --silent > "$ROOT/.bundle-out.txt" 2>&1 || true
+if ! grep -q 'Created' "$ROOT/.bundle-out.txt"; then
+  echo "JS 打包失败，错误摘要（完整日志见 $ROOT/.bundle-out.txt）：" >&2
+  grep -iE 'error|rror:' "$ROOT/.bundle-out.txt" | grep -v 'warning:' | head -5 | cut -c1-200 >&2
+  exit 1
+fi
+BUNDLE_AFTER="$(stat -c %Y "$BUNDLE" 2>/dev/null || echo 0)"
+if [ "$BUNDLE_AFTER" -le "$BUNDLE_BEFORE" ]; then
+  echo "错误：JS 打包报告成功，但 hermes_bundle.hbc 没有重新生成（$BUNDLE）" >&2
+  exit 1
+fi
+echo "    JS 包：$(date -d @"$BUNDLE_AFTER" '+%H:%M:%S') 生成"
+
 # ---------- 2. hvigor 构建 ----------
 # 记下构建前的产物时间：构建报告成功时，要确认签名包确实是这一次生成的
 BEFORE="$(stat -c %Y "$HAP" 2>/dev/null || echo 0)"
@@ -97,7 +116,7 @@ fi
 echo "    产物：$HAP（$(awk -v b="$(stat -c%s "$HAP")" 'BEGIN{printf "%.1f", b/1048576}') MB）"
 # 构建日志保留到下次构建时覆盖，不在这里删除：
 # 某些环境（如由 AI 助手代为执行时）对文件删除有数量限制，删除动作本身会失败并中断后续的安装步骤
-echo "    日志：$BUILD_LOG"
+echo "    日志：$BUILD_LOG（JS 打包日志见 $ROOT/.bundle-out.txt）"
 
 # ---------- 3. 安装 ----------
 if [ "$DO_INSTALL" = "1" ]; then
