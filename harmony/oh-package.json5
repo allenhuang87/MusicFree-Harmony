@@ -1,7 +1,7 @@
 {
   "name": "musicfree-harmony",
   "description": "MusicFree 的 HarmonyOS 移植版（RNOH 0.82）",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "modelVersion": "5.0.0",
   "license": "AGPL-3.0-only",
   "dependencies": {

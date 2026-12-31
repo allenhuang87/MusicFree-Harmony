@@ -4,8 +4,8 @@
     // 两者包名一致会导致安装冲突。注意：改包名后需要重新做自动签名（Profile 与包名绑定）。
     "bundleName": "com.mymusic.app",
     "vendor": "MyMusic",
-    "versionCode": 410001,
-    "versionName": "1.0.1",
+    "versionCode": 410002,
+    "versionName": "1.0.2",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }
