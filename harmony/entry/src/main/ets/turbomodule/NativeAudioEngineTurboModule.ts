@@ -235,8 +235,6 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
   private pendingMetadata: avSession.AVMetadata | null = null;
   /** 是否有一次元数据写入正在进行，用于把写入串行化 */
   private metadataWriting = false;
-  /** 最近一次成功写进会话的整首歌词；与当前值相同时换句不再重发（见 syncSessionMetadata） */
-  private lyricWritten = '';
   /**
    * 当前曲封面的像素图，用于媒体中心 / 锁屏卡片上显示封面；尚未取得或加载失败时为 null。
    * 封面与歌词不同：歌词每句都变，封面整首不变，所以按曲目加载一次后复用，换歌时释放
@@ -641,19 +639,21 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
   /** 注销媒体会话的控制回调；未注册时不做任何事 */
   private unbindSessionControls(): void {
     const session = this.avSession;
-    if (!this.avSessionControlsBound || session === null) {
+    if (session === null) {
       return;
     }
-    try {
-      session.off('play', this.onSessionPlay);
-      session.off('pause', this.onSessionPause);
-      session.off('playNext', this.onSessionPlayNext);
-      session.off('playPrevious', this.onSessionPlayPrevious);
-      session.off('seek', this.onSessionSeek);
-    } catch (e) {
-      this.trace(`avsession controls unbind failed: ${(e as Error).message ?? String(e)}`);
+    if (this.avSessionControlsBound) {
+      try {
+        session.off('play', this.onSessionPlay);
+        session.off('pause', this.onSessionPause);
+        session.off('playNext', this.onSessionPlayNext);
+        session.off('playPrevious', this.onSessionPlayPrevious);
+        session.off('seek', this.onSessionSeek);
+      } catch (e) {
+        this.trace(`avsession controls unbind failed: ${(e as Error).message ?? String(e)}`);
+      }
+      this.avSessionControlsBound = false;
     }
-    this.avSessionControlsBound = false;
     if (this.desktopLyricWatchBound) {
       try {
         session.offDesktopLyricVisibilityChanged(this.onDesktopLyricVisibilityChanged);
@@ -911,12 +911,14 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
    * 歌词可能先于会话到达，所以先把最新内容存进 pendingMetadata，会话就绪后补写。
    *
    * 歌词部分的规则与 Android 版一致：
-   * - 只有引擎实际处于播放中、且歌词属于当前曲时才写当前句（singleLyricText，以及卡片的副标题）；
+   * - 只有引擎实际处于播放中、且歌词属于当前曲时才写当前句（singleLyricText，以及卡片的标题）；
    *   暂停、停止、加载中一律还原，避免暂停后卡片停留在某一句上
-   * - 整首歌词（行级 LRC）只要属于当前曲就写入 lyric，与播放状态无关
+   * - 不向会话写整首 LRC（lyric）：系统收到 lyric 后会在锁屏 / 控制中心卡片上按进度
+   *   自动滚动显示「当前句 + 下一句」两行歌词，把歌名顶掉；桌面歌词由 singleLyricText 驱动
    * - 车载歌词开关关闭时都不写，卡片恢复为歌名与歌手
-   * - 锁屏 / 控制中心卡片显示 title 与 subtitle 两行：新系统上标题是歌名、副标题是当前句；
-   *   老系统的车机只读 title、不认识歌词字段，才把当前句写进标题（不依赖较新的系统版本）
+   * - 锁屏 / 控制中心卡片显示两行：播放中第一行是当前歌词句、第二行是「歌手 - 歌名」；
+   *   暂停或无歌词时第一行恢复歌名、第二行显示歌手。系统卡片第二行取 artist 而非 subtitle，
+   *   所以播放中把「歌手 - 歌名」同时写进 artist 与 subtitle
    *
    * 失败只记录日志，不影响播放。串行执行：快速换句时保证后写的内容不会被先发的覆盖
    */
@@ -928,7 +930,6 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
     }
     const title = item.title ?? '';
     const artist = item.artist ?? '';
-    const wholeLyric = SessionLyricState.wholeFor(item.platform, item.id);
     const playing = this.state === 'playing';
     const lineText = playing ? SessionLyricState.lineFor(item.platform, item.id) : '';
     const showLineInTitle = lineText !== '';
@@ -938,27 +939,25 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
       this.artworkAssetId = assetId;
       this.releaseArtwork();
     }
-    // 锁屏 / 控制中心卡片显示的是 title 与 subtitle 两行。有当前句时：标题保持歌名，
-    // 把歌词句放进副标题，两行各司其职；没有歌词时副标题显示歌手。
-    // 老系统的车机只读 title、不认识歌词字段，仍沿用「歌词写进标题」的旧做法（见下方）
-    const lyricInTitle = showLineInTitle && !singleLyricTextSupported;
+    // 锁屏 / 控制中心卡片显示两行：播放中第一行是当前歌词句、第二行是「歌手 - 歌名」，
+    // 暂停或无歌词时恢复「歌名 / 歌手」。
+    // 实测系统卡片的第二行取的是 artist 字段，不是 subtitle；所以播放中要把「歌手 - 歌名」
+    // 一并写进 artist，歌名才不会从卡片上消失（老系统车机只读 title 与 artist，同样受益）
+    const lyricInTitle = showLineInTitle;
+    const subtitle = lyricInTitle ? [artist, title].filter(part => part !== '').join(' - ') : artist;
     const metadata: avSession.AVMetadata = {
       assetId,
       title: lyricInTitle ? lineText : title,
-      // 标题被歌词占用时，把歌名与歌手一起放进 artist，避免原曲信息从控制中心消失
-      artist: lyricInTitle ? [title, artist].filter(part => part !== '').join(' - ') : artist,
+      artist: lyricInTitle ? subtitle : artist,
       album: item.album ?? '',
       // AudioItem.duration 是秒；AVMetadata.duration 的单位是毫秒（此前直接透传，系统侧显示的时长差 1000 倍）
       duration: item.duration !== undefined && item.duration > 0 ? Math.round(item.duration * 1000) : 0,
-      // 副标题即卡片的第二行：播放中显示当前歌词句；暂停、无歌词时显示歌手
-      subtitle: showLineInTitle && singleLyricTextSupported ? lineText : artist,
+      subtitle,
     };
-    // 整首歌词只在换歌或歌词内容变化时下发。换句是高频事件（一首歌几十到上百次），
-    // 而 setAVMetadata 是跨进程调用，每次都带上几百到上千字符的 LRC 纯属浪费。
-    // 系统在 assetId 不变时保留未设置字段的旧值，所以换句时不传 lyric，桌面歌词依然可用
-    if (wholeLyric !== this.lyricWritten) {
-      metadata.lyric = wholeLyric;
-    }
+    // 不写整首 LRC：系统只要收到 lyric 就会在锁屏 / 控制中心卡片上按播放进度
+    // 自动滚动显示「当前句 + 下一句」两行歌词，覆盖 subtitle 里的歌名信息。
+    // 桌面歌词由 singleLyricText（当前句）驱动；显式写空串清掉可能残留的旧 LRC
+    metadata.lyric = '';
     if (singleLyricTextSupported) {
       metadata.singleLyricText = lineText;
     }
@@ -1073,13 +1072,10 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
       while (this.pendingMetadata !== null) {
         const metadata = this.pendingMetadata;
         this.pendingMetadata = null;
-        const showLineInTitle = metadata.singleLyricText !== undefined && metadata.singleLyricText !== '';
         try {
           await session.setAVMetadata(metadata);
-          if (metadata.lyric !== undefined) {
-            this.lyricWritten = metadata.lyric;
-          }
-          this.trace(`session metadata updated, lyricInTitle=${showLineInTitle}`);        } catch (e) {
+          this.trace(`session metadata updated, title=${metadata.title ?? ''} subtitle=${metadata.subtitle ?? ''}`);
+        } catch (e) {
           this.trace(`session metadata failed: ${(e as Error).message ?? String(e)}`);
         }
       }
@@ -1229,18 +1225,23 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
    * 创建与激活串行执行，避免状态快速切换时重复创建。失败只记录日志，不影响播放本身。
    */
   private async ensureAvSessionActive(): Promise<void> {
-    if (this.avSession !== null || this.avSessionBusy) {
+    if (this.avSessionBusy) {
       return;
     }
     this.avSessionBusy = true;
     try {
-      const session = await avSession.createAVSession(
-        this.ctx.uiAbilityContext,
-        AV_SESSION_TAG,
-        AV_SESSION_TYPE_AUDIO,
-      );
+      let session = this.avSession;
+      if (session === null) {
+        session = await avSession.createAVSession(
+          this.ctx.uiAbilityContext,
+          AV_SESSION_TAG,
+          AV_SESSION_TYPE_AUDIO,
+        );
+        this.avSession = session;
+      }
+      // 每次都重新 activate：会话可能已被本引擎停用，也可能被系统在后台限制时停用。
+      // 只靠 this.avSession !== null 跳过会让会话停在后来的停用态上，控制中心的按钮全部失效
       await session.activate();
-      this.avSession = session;
       this.trace('avsession activated');
       this.bindSessionControls(session);
       // 会话是异步创建的：当前曲与歌词可能早已就位，这里补写一次
@@ -1254,12 +1255,14 @@ export class NativeAudioEngineTurboModule extends TurboModule implements Spec {
     }
   }
 
-  /** 停用媒体会话（保留会话对象，下次播放时重新激活）。失败只记录日志。 */
+  /** 停用媒体会话并释放会话对象，下次播放时重新创建并激活。失败只记录日志。 */
   private async deactivateAvSession(): Promise<void> {
     const session = this.avSession;
     if (session === null) {
       return;
     }
+    this.unbindSessionControls();
+    this.avSession = null;
     try {
       await session.deactivate();
       this.trace('avsession deactivated');
